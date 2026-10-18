@@ -1,0 +1,19 @@
+-r requirements.txt
+ruff
+pytest
+pytest-asyncio
+pytest-cov
+pytest-xdist
+hypothesis
+mypy
+pyright
+pylint
+flake8
+pyflakes
+isort
+bandit
+vulture
+xenon
+pip-audit
+PyYAML
+setuptools>=84.0.0

@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="black">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>DanyAPI</title>
+<meta name="description" content="OpenAI-compatible HTTP API on top of the free web clients chat.deepseek.com and chat.qwen.ai, the free tier of GigaChat, the OpenCode Zen gateway, and the unofficial Yandex Alice and Duck.ai endpoints. Runs on your own free provider tokens. Free. FastAPI + Python." />
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2040%2040'%3E%3Cdefs%3E%3ClinearGradient%20id='g'%20x1='0'%20y1='0'%20x2='1'%20y2='1'%3E%3Cstop%20offset='0'%20stop-color='%236c7bff'/%3E%3Cstop%20offset='1'%20stop-color='%2322d3ee'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath%20d='M20%202.5L35%2011V29L20%2037.5L5%2029V11Z'%20fill='none'%20stroke='url(%23g)'%20stroke-width='2.6'%20stroke-linejoin='round'/%3E%3Cpath%20d='M20%2013.5L12.5%2026.5H27.5Z'%20fill='none'%20stroke='url(%23g)'%20stroke-width='1.8'%20stroke-linejoin='round'/%3E%3Ccircle%20cx='20'%20cy='13.5'%20r='3'%20fill='url(%23g)'/%3E%3Ccircle%20cx='12.5'%20cy='26.5'%20r='3'%20fill='url(%23g)'/%3E%3Ccircle%20cx='27.5'%20cy='26.5'%20r='3'%20fill='url(%23g)'/%3E%3C/svg%3E" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@500;700;900&family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="style.css" />
+</head>
+<body class="landing">
+<div class="bg-grid" aria-hidden="true"></div>
+<div class="bg-glow bg-glow-a" aria-hidden="true"></div>
+<div class="bg-glow bg-glow-b" aria-hidden="true"></div>
+<div class="noise" aria-hidden="true"></div>
+
+<header class="nav" id="nav">
+    <div class="nav-inner">
+        <a class="brand" href="#top">
+            <svg class="brand-logo" viewBox="0 0 40 40" aria-hidden="true">
+                <defs>
+                    <linearGradient id="brand-grad" x1="0" y1="0" x2="1" y2="1">
+                        <stop offset="0" stop-color="#6c7bff"></stop>
+                        <stop offset="1" stop-color="#22d3ee"></stop>
+                    </linearGradient>
+                </defs>
+                <path d="M20 2.5 L35 11 V29 L20 37.5 L5 29 V11 Z" fill="none" stroke="url(#brand-grad)" stroke-width="2.6" stroke-linejoin="round"></path>
+                <path d="M20 13.5 L12.5 26.5 H27.5 Z" fill="none" stroke="url(#brand-grad)" stroke-width="1.8" stroke-linejoin="round"></path>
+                <circle cx="20" cy="13.5" r="3" fill="url(#brand-grad)"></circle>
+                <circle cx="12.5" cy="26.5" r="3" fill="url(#brand-grad)"></circle>
+                <circle cx="27.5" cy="26.5" r="3" fill="url(#brand-grad)"></circle>
+            </svg>
+            <span class="brand-name">Dany<span class="brand-accent">API</span></span>
+        </a>
+        <nav class="nav-links" id="navLinks">
+            <a href="#features" data-i18n="nav_features">Features</a>
+            <a href="#models" data-i18n="nav_models">Models</a>
+            <a href="#quickstart" data-i18n="nav_quickstart">Quick start</a>
+            <a href="#faq" data-i18n="nav_faq">FAQ</a>
+        </nav>
+        <div class="nav-actions">
+            <div class="lang-switch" role="group" aria-label="Language">
+                <button type="button" class="lang-btn" data-lang="en" data-i18n-aria="lang_en" aria-label="English">EN</button>
+                <button type="button" class="lang-btn" data-lang="ru" data-i18n-aria="lang_ru" aria-label="Русский">RU</button>
+            </div>
+            <a class="btn btn-ghost btn-icon" href="https://codeberg.org/DanyaVoredom/DanyAPI" target="_blank" rel="noopener" aria-label="Codeberg">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M12 .5A11.5 11.5 0 0 0 .5 12a11.5 11.5 0 0 0 7.86 10.91c.58.11.79-.25.79-.56v-2c-3.2.7-3.87-1.54-3.87-1.54-.52-1.34-1.28-1.7-1.28-1.7-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.23-1.28-5.23-5.69 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11.1 11.1 0 0 1 5.79 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.42-2.69 5.39-5.25 5.68.41.35.77 1.05.77 2.12v3.15c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12 11.5 11.5 0 0 0 12 .5Z"/></svg>
+            </a>
+            <a class="btn btn-ghost btn-icon" href="https://t.me/DanyAPIFree" target="_blank" rel="noopener" aria-label="Telegram">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M21.9 4.3 18.6 19.6c-.2 1.1-.9 1.4-1.8.9l-5-3.7-2.4 2.3c-.3.3-.5.5-1 .5l.4-5.1L18.3 6c.4-.4-.1-.6-.6-.2L6.5 13.9l-4.9-1.5c-1-.3-1-.9.2-1.4L20.6 3c.9-.3 1.6.2 1.3 1.3Z"/></svg>
+            </a>
+            <a class="btn btn-primary" href="#quickstart" data-i18n="hero_cta_start">Get started</a>
+        </div>
+    </div>
+</header>
+
+<main id="top">
+
+    <section class="hero">
+        <div class="hero-inner">
+            <div class="hero-copy">
+                <span class="hero-badge reveal">
+                    <span class="dot"></span>
+                    <span data-i18n="hero_badge">Free · Open source · OpenAI-compatible</span>
+                </span>
+                <h1 class="hero-title reveal" data-delay="1">
+                    <span class="grad-text" data-i18n="hero_h1_b">Zero cost.</span>
+                </h1>
+                <p class="hero-sub reveal" data-delay="2" data-i18n="hero_sub">
+                    A free, OpenAI-compatible API that runs the DeepSeek and Qwen web clients, the official
+                    GigaChat API, the OpenCode Zen gateway and the unofficial Alice and Duck.ai endpoints server-side from your own provider
+                    tokens. No paid keys, no quotas.
+                </p>
+                <div class="hero-cta reveal" data-delay="3">
+                    <a class="btn btn-primary btn-lg" href="#quickstart" data-i18n="hero_cta_start">Quick start</a>
+                    <a class="btn btn-ghost btn-lg" href="https://codeberg.org/DanyaVoredom/DanyAPI" target="_blank" rel="noopener">
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M12 .5A11.5 11.5 0 0 0 .5 12a11.5 11.5 0 0 0 7.86 10.91c.58.11.79-.25.79-.56v-2c-3.2.7-3.87-1.54-3.87-1.54-.52-1.34-1.28-1.7-1.28-1.7-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.23-1.28-5.23-5.69 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11.1 11.1 0 0 1 5.79 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.42-2.69 5.39-5.25 5.68.41.35.77 1.05.77 2.12v3.15c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12 11.5 11.5 0 0 0 12 .5Z"/></svg>
+                        <span id="gh-stars" class="star-count"></span>
+                        <span data-i18n="hero_cta_gh">Star on Codeberg</span>
+                    </a>
+                </div>
+                <div class="hero-meta reveal" data-delay="4">
+                    <span class="pill"><code>Python 3.10+</code></span>
+                    <span class="pill"><code>Docker · Packages</code></span>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <section class="section" id="features">
+        <div class="section-head reveal">
+            <span class="eyebrow" data-i18n="features_eyebrow">Features</span>
+            <h2 class="section-title" data-i18n="features_title">Everything the paid APIs have.<br /><span class="grad-text" data-i18n="features_title_hi">None of the bills.</span></h2>
+            <p class="section-sub" data-i18n="features_sub">A drop-in replacement for the official OpenAI API - swap <code>base_url</code> and your existing client code just works.</p>
+        </div>
+
+        <div class="features-grid">
+            <article class="card reveal">
+                <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="20" height="20"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg></div>
+                <h3 data-i18n="f1_t">OpenAI-compatible</h3>
+                <p data-i18n="f1_d"><code>GET /v1/models</code> and <code>POST /v1/chat/completions</code> in the official format. Change <code>base_url</code>, keep your client.</p>
+            </article>
+            <article class="card reveal">
+                <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="20" height="20"><path d="M5.64 18.36A9 9 0 1 1 18.36 5.64"/><path d="M5.64 18.36L8.1 15.9"/><path d="M5.64 18.36L3 21"/><path d="M18.36 5.64L15.9 8.1"/><path d="M18.36 5.64L21 3"/></svg></div>
+                <h3 data-i18n="f2_t">Streaming</h3>
+                <p data-i18n="f2_d">Live streaming with <code>data:</code> chunks and <code>data: [DONE]</code>, plus thinking traces as <code>reasoning_content</code>.</p>
+            </article>
+            <article class="card reveal">
+                <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="20" height="20"><path d="M12 2a7 7 0 0 0-4.6 12.3c.8.7 1.3 1.6 1.3 2.2V18a1 1 0 0 0 1 1h3.6a1 1 0 0 0 1-1v-1.5c0-.6.5-1.5 1.3-2.2A7 7 0 0 0 12 2z"/><path d="M9 21h6"/></svg></div>
+                <h3 data-i18n="f3_t">Thinking traces</h3>
+                <p data-i18n="f3_d">DeepSeek and Qwen reasoning exposed to your app - streamed live, on both providers.</p>
+            </article>
+            <article class="card reveal">
+                <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="20" height="20"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg></div>
+                <h3 data-i18n="f4_t">Tool calling</h3>
+                <p data-i18n="f4_d">Emulated <code>tools</code>, <code>tool_choice</code> and <code>parallel_tool_calls</code> with <code>finish_reason: "tool_calls"</code> responses.</p>
+            </article>
+            <article class="card reveal">
+                <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="20" height="20"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M8 13h3"/><path d="M16 13h-2"/><path d="M8 17h8"/></svg></div>
+                <h3 data-i18n="f5_t">JSON mode</h3>
+                <p data-i18n="f5_d"><code>response_format</code> with <code>json_object</code> and <code>json_schema</code> - structured output for your agents.</p>
+            </article>
+            <article class="card reveal">
+                <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="20" height="20"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg></div>
+                <h3 data-i18n="f7_t">Web search</h3>
+                <p data-i18n="f7_d">Turn on grounded, up-to-date answers with the <code>search</code> flag on DeepSeek models.</p>
+            </article>
+            <article class="card reveal">
+                <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="20" height="20"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg></div>
+                <h3 data-i18n="f8_t">File attachments</h3>
+                <p data-i18n="f8_d">Images and text files as base64 or data URIs. Vision, OCR and file analysis per model.</p>
+            </article>
+        </div>
+    </section>
+
+    <section class="section" id="models">
+        <div class="section-head reveal">
+            <span class="eyebrow" data-i18n="models_eyebrow">Models</span>
+            <h2 class="section-title" data-i18n="models_title">Six providers.<br /><span class="grad-text" data-i18n="models_title_hi">One OpenAI API.</span></h2>
+            <p class="section-sub" data-i18n="models_sub">Route by model name - <code>deepseek-*</code>, <code>qwen*</code>, <code>GigaChat*</code>, <code>opencode/*</code>, <code>alice</code> or a Duck.ai model. All optional, all can run together.</p>
+        </div>
+
+        <div class="models-grid">
+            <article class="model-card reveal model-ds">
+                <div class="model-head">
+                    <span class="model-logo model-logo-ds"><img src="deepseek-logo.svg" alt="DeepSeek" /></span>
+                    <div>
+                        <h3>DeepSeek</h3>
+                    </div>
+                </div>
+                <ul class="model-list" data-model-provider="deepseek">
+                    <li><code>deepseek-v4.1-flash</code> <span class="model-chip" data-i18n="models_ds_flash">thinking · search · files · vision</span></li>
+                </ul>
+                <p class="model-note" data-i18n="models_ds_note">Read live from the web client settings, so only the model types the account is granted are listed. Web search via the <code>search</code> flag; reasoning via the <code>thinking</code> flag or <code>reasoning_effort</code>.</p>
+            </article>
+
+            <article class="model-card reveal model-qw">
+                <div class="model-head">
+                    <span class="model-logo-tile model-logo-tile-qw"><img src="qwen-logo.svg" alt="Qwen" /></span>
+                    <div>
+                        <h3>Qwen</h3>
+                    </div>
+                </div>
+                <ul class="model-list" data-model-provider="qwen">
+                    <li><code>qwen3.8-max</code> <span class="model-chip" data-i18n="models_qw_1">top model</span></li>
+                    <li><code>qwen3.7-plus</code> <span class="model-chip" data-i18n="models_qw_2">fast</span></li>
+                    <li><code>...</code> <span class="model-chip" data-i18n="models_qw_3">fetched live from the account</span></li>
+                </ul>
+                <p class="model-note" data-i18n="models_qw_note">Thinking and search built in. The model list is read from the account and refetched on a timer, so new models appear automatically.</p>
+            </article>
+
+            <article class="model-card reveal model-gc">
+                <div class="model-head">
+                    <span class="model-logo-tile model-logo-tile-gc"><span class="model-logo-letter">G</span></span>
+                    <div>
+                        <h3>GigaChat</h3>
+                    </div>
+                </div>
+                <ul class="model-list" data-model-provider="gigachat">
+                    <li><code>GigaChat-2</code> <span class="model-chip" data-i18n="models_gc_lite">lite · text</span></li>
+                    <li><code>GigaChat-2-Pro</code> <span class="model-chip" data-i18n="models_gc_pro">tools · vision</span></li>
+                    <li><code>GigaChat-2-Max</code> <span class="model-chip" data-i18n="models_gc_max">tools · vision</span></li>
+                    <li><code>GigaChat-3-Pro</code> <span class="model-chip" data-i18n="models_gc_pro">tools · vision</span></li>
+                </ul>
+                <p class="model-note" data-i18n="models_gc_note">Official GigaChat API with a free freemium quota. Needs a Studio authorization key. The list is read from the account and refetched on a timer. Images work on Pro, Max and Ultra only.</p>
+            </article>
+
+            <article class="model-card reveal model-oc">
+                <div class="model-head">
+                    <span class="model-logo-tile model-logo-tile-oc"><span class="model-logo-letter">Z</span></span>
+                    <div>
+                        <h3>OpenCode Zen</h3>
+                    </div>
+                </div>
+                <ul class="model-list" data-model-provider="opencode">
+                    <li><code>opencode/gpt-5.6-sol</code> <span class="model-chip" data-i18n="models_oc_gpt">tools · vision</span></li>
+                    <li><code>opencode/claude-sonnet-5</code> <span class="model-chip" data-i18n="models_oc_claude">tools · vision</span></li>
+                    <li><code>opencode/kimi-k3</code> <span class="model-chip" data-i18n="models_oc_kimi">tools</span></li>
+                    <li><code>...</code> <span class="model-chip" data-i18n="models_oc_note_list">fetched live from the gateway</span></li>
+                </ul>
+                <p class="model-note" data-i18n="models_oc_note">The curated OpenCode gateway at opencode.ai/zen, metered per token. Needs an API key. Some ids collide with Qwen or DeepSeek, prefix those with <code>opencode/</code>. Only the chat completions half of the catalogue is served.</p>
+            </article>
+
+            <article class="model-card reveal model-al">
+                <div class="model-head">
+                    <span class="model-logo-tile model-logo-tile-al"><span class="model-logo-letter">Я</span></span>
+                    <div>
+                        <h3>Yandex Alice</h3>
+                    </div>
+                </div>
+                <ul class="model-list" data-model-provider="alice">
+                    <li><code>alice</code> <span class="model-chip" data-i18n="models_al_keyless">no key needed</span></li>
+                    <li><code>alice-ai</code> <span class="model-chip" data-i18n="models_al_keyless">no key needed</span></li>
+                    <li><code>yagpt</code> <span class="model-chip" data-i18n="models_al_keyless">no key needed</span></li>
+                </ul>
+                <p class="model-note" data-i18n="models_al_note">Unofficial, enabled by default. Disable via <code>DANYAPI_DISABLED_PROVIDERS=alice</code>. Yandex has no public API here, so it uses an undocumented internal protocol that can break at any time. Stateless and no incremental text, so history is folded into one prompt. At least one message is required, tool calls are not supported, and <code>max_tokens</code> trims the answer.</p>
+            </article>
+
+            <article class="model-card reveal model-duck">
+                <div class="model-head">
+                    <span class="model-logo-tile model-logo-tile-duck"><span class="model-logo-letter">D</span></span>
+                    <div>
+                        <h3>Duck.ai</h3>
+                    </div>
+                </div>
+                <ul class="model-list" data-model-provider="duckai">
+                    <li><code>gpt-5.4-mini</code> <span class="model-chip" data-i18n="models_duck_keyless">no key needed</span></li>
+                    <li><code>gpt-5.6-luna</code> <span class="model-chip" data-i18n="models_duck_keyless">no key needed</span></li>
+                    <li><code>claude-haiku-4-5</code> <span class="model-chip" data-i18n="models_duck_keyless">no key needed</span></li>
+                    <li><code>mistral-small-2603</code>, <code>tinfoil/gemma4-31b</code>, <code>tinfoil/gpt-oss-120b</code></li>
+                </ul>
+                <p class="model-note" data-i18n="models_duck_note">Unofficial, enabled by default. Disable via <code>DANYAPI_DISABLED_PROVIDERS=duckai</code>. DuckDuckGo has no public API here, so it uses an undocumented internal protocol and a browser fingerprint attestation that can break at any time. Needs Node.js on the host. Refuses datacenter addresses outright, so run it from a residential or mobile line.</p>
+            </article>
+
+            <article class="model-card reveal model-mistral">
+                <div class="model-head">
+                    <span class="model-logo-tile model-logo-tile-mistral"><span class="model-logo-letter">M</span></span>
+                    <div>
+                        <h3>Mistral Le Chat</h3>
+                    </div>
+                </div>
+                <ul class="model-list" data-model-provider="mistral">
+                    <li><code>mistral-small-latest</code></li>
+                    <li><code>mistral-medium-latest</code></li>
+                    <li><code>mistral-large-latest</code>, <code>magistral-medium-latest</code>, <code>codestral-latest</code>, <code>mistral-ocr-latest</code></li>
+                </ul>
+                <p class="model-note" data-i18n="models_mistral_note">Unofficial, enabled by default once <code>MISTRAL_LOGINS</code> with <code>email:password</code> pairs is set. Disable via <code>DANYAPI_DISABLED_PROVIDERS=mistral</code>. Mistral has no public API here, so the provider speaks the Le Chat mobile flow with an account session. Free accounts are rate limited per message count. Can break at any time.</p>
+            </article>
+        </div>
+    </section>
+
+    <section class="section" id="quickstart">
+        <div class="section-head reveal">
+            <span class="eyebrow" data-i18n="qs_eyebrow">Quick start</span>
+            <h2 class="section-title" data-i18n="qs_title">Up and running in<br /><span class="grad-text" data-i18n="qs_title_hi">under a minute.</span></h2>
+            <p class="section-sub" data-i18n="qs_sub">One-command install on Windows, Linux and macOS. No Python setup gymnastics required.</p>
+        </div>
+
+        <p class="section-note reveal" data-i18n="qs_need">All you need is a free DeepSeek or Qwen token, a GigaChat Studio authorization key, or an OpenCode Zen API key - the script does the rest.</p>
+        <div class="code-tabs reveal">
+            <div class="tab-bar">
+                <button class="tab active" data-tab="install" data-i18n="qs_tab_install">Install</button>
+                <button class="tab" data-tab="docker" data-i18n="qs_tab_docker">Docker</button>
+            </div>
+            <div class="code-pane active" data-pane="install">
+                <div class="pane-head">
+                    <span data-i18n="qs_pane_install">PowerShell</span>
+                    <button class="copy-btn" data-copy='irm https://codeberg.org/DanyaVoredom/DanyAPI/raw/branch/prod/docs/install.ps1 | iex' data-i18n="copy">Copy</button>
+                </div>
+                <pre><code>irm https://codeberg.org/DanyaVoredom/DanyAPI/raw/branch/prod/docs/install.ps1 | iex</code></pre>
+                <div class="pane-head">
+                    <span data-i18n="qs_pane_install_alt">Linux / macOS</span>
+                    <button class="copy-btn" data-copy='curl -fsSL https://codeberg.org/DanyaVoredom/DanyAPI/raw/branch/prod/docs/install.sh | bash' data-i18n="copy">Copy</button>
+                </div>
+                <pre><code>curl -fsSL https://codeberg.org/DanyaVoredom/DanyAPI/raw/branch/prod/docs/install.sh | bash</code></pre>
+                <p class="pane-note" data-i18n="qs_install_note">The script clones the repo, installs dependencies, creates <code>.env</code>, live-checks your provider tokens and tells you how to start the server. It even auto-updates itself on each start. Prefer not to dig tokens out of browser storage by hand? Run <code>docs/token_utility.sh</code> (or <code>docs\token_utility.bat</code> on Windows) and it pulls them out of your browser for you.</p>
+            </div>
+
+            <div class="code-pane" data-pane="docker">
+                <div class="pane-head">
+                    <span>Docker</span>
+                    <button class="copy-btn" data-copy='docker build -t danyapi:latest . && docker run -d -p 8000:8000 \
+  -e DEEPSEEK_TOKENS="token1,token2" \
+  -e QWEN_TOKENS="token3" \
+  -e GIGACHAT_KEYS="<authorization_key>" \
+  -e OPENCODE_KEYS="<zen_api_key>" \
+  danyapi:latest' data-i18n="copy">Copy</button>
+                </div>
+                <pre><code>docker build -t <span class="c-num">danyapi</span>:<span class="c-num">latest</span> .
+docker run -d -p <span class="c-num">8000</span>:<span class="c-num">8000</span> \
+  -e DEEPSEEK_TOKENS=<span class="c-str">"token1,token2"</span> \
+  -e QWEN_TOKENS=<span class="c-str">"token3"</span> \
+  -e GIGACHAT_KEYS=<span class="c-str">"&lt;authorization_key&gt;"</span> \
+  -e OPENCODE_KEYS=<span class="c-str">"&lt;zen_api_key&gt;"</span> \
+  danyapi:latest</code></pre>
+                <p class="pane-note" data-i18n="qs_docker_note">Build the image from the Dockerfile in the repository. The native PoW solver is compiled into the image for maximum speed.</p>
+            </div>
+        </div>
+    </section>
+
+    <section class="section" id="faq">
+        <div class="section-head reveal">
+            <span class="eyebrow" data-i18n="faq_eyebrow">FAQ</span>
+            <h2 class="section-title" data-i18n="faq_title">Questions?<br /><span class="grad-text" data-i18n="faq_title_hi">Answered.</span></h2>
+        </div>
+        <div class="faq-list reveal">
+            <details class="faq">
+                <summary data-i18n="q1">Is it really free?</summary>
+                <p data-i18n="a1">Yes. DanyAPI uses the internal APIs of the free web clients chat.deepseek.com and chat.qwen.ai through accounts made from your own free provider tokens, plus the free tier of the official GigaChat API and the OpenCode Zen gateway. The unofficial Alice and Duck.ai providers need no credentials at all. No billing, no quotas.</p>
+            </details>
+            <details class="faq">
+                <summary data-i18n="q2">Do my users need an API key?</summary>
+                <p data-i18n="a2">When running DanyAPI locally or in private hosting, no API key is required (pass any dummy value).</p>
+            </details>
+            <details class="faq">
+                <summary data-i18n="q3">Which providers and models?</summary>
+                <p data-i18n="a3">Model lists are not hardcoded: DeepSeek (<code>deepseek-v4.1-flash</code> and whatever other types the account is granted), Qwen (<code>qwen3.8-max</code>, <code>qwen3.7-plus</code>, ...), GigaChat (<code>GigaChat-2</code>, <code>GigaChat-2-Pro</code> and the rest), OpenCode Zen (<code>opencode/gpt-5.6-sol</code>, <code>opencode/kimi-k3</code>, ...) and Duck.ai (the free tier models) are read from the provider endpoints and refetched on a timer, while Alice (<code>alice</code>, <code>yagpt</code>) serves its own aliases. Route by model name; all of them can run at once.</p>
+            </details>
+            <details class="faq">
+                <summary data-i18n="q7">Are there rate limits or will my token get banned?</summary>
+                <p data-i18n="a7">Requests go through the free web clients at a human-like pace. Add more tokens to the pool for extra parallelism - the project stays within normal usage, but treat free tokens as best-effort.</p>
+            </details>
+            <details class="faq">
+                <summary data-i18n="q8">Is there usage tracking?</summary>
+                <p data-i18n="a8"><code>GET /v1/usage</code> returns token usage totals, per-model and per-user breakdowns. Disable with <code>DANYAPI_USAGE_ENABLED=0</code>.</p>
+            </details>
+        </div>
+    </section>
+
+    <section class="cta reveal">
+        <div class="cta-inner">
+            <h2 data-i18n="cta_title">Free models.<br /><span class="grad-text" data-i18n="cta_title_hi">Your API.</span></h2>
+            <p data-i18n="cta_sub">Install it now, or drop a star and follow the channel.</p>
+            <div class="cta-btns">
+                <a class="btn btn-primary btn-lg" href="https://codeberg.org/DanyaVoredom/DanyAPI" target="_blank" rel="noopener">
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M12 .5A11.5 11.5 0 0 0 .5 12a11.5 11.5 0 0 0 7.86 10.91c.58.11.79-.25.79-.56v-2c-3.2.7-3.87-1.54-3.87-1.54-.52-1.34-1.28-1.7-1.28-1.7-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.23-1.28-5.23-5.69 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11.1 11.1 0 0 1 5.79 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.42-2.69 5.39-5.25 5.68.41.35.77 1.05.77 2.12v3.15c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12 11.5 11.5 0 0 0 12 .5Z"/></svg>
+                    <span data-i18n="cta_gh">Codeberg</span>
+                </a>
+                <a class="btn btn-ghost btn-lg" href="https://t.me/DanyAPIFree" target="_blank" rel="noopener">
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M21.9 4.3 18.6 19.6c-.2 1.1-.9 1.4-1.8.9l-5-3.7-2.4 2.3c-.3.3-.5.5-1 .5l.4-5.1L18.3 6c.4-.4-.1-.6-.6-.2L6.5 13.9l-4.9-1.5c-1-.3-1-.9.2-1.4L20.6 3c.9-.3 1.6.2 1.3 1.3Z"/></svg>
+                    <span data-i18n="cta_tg">Telegram channel</span>
+                </a>
+            </div>
+        </div>
+    </section>
+</main>
+
+<footer class="footer">
+    <div class="footer-inner">
+        <div class="footer-brand">
+            <svg class="brand-logo" viewBox="0 0 40 40" aria-hidden="true"><defs><linearGradient id="brand-grad-ftr" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6c7bff"></stop><stop offset="1" stop-color="#22d3ee"></stop></linearGradient></defs>
+                <path d="M20 2.5 L35 11 V29 L20 37.5 L5 29 V11 Z" fill="none" stroke="url(#brand-grad-ftr)" stroke-width="2.6" stroke-linejoin="round"></path>
+                <path d="M20 13.5 L12.5 26.5 H27.5 Z" fill="none" stroke="url(#brand-grad-ftr)" stroke-width="1.8" stroke-linejoin="round"></path>
+                <circle cx="20" cy="13.5" r="3" fill="url(#brand-grad-ftr)"></circle>
+                <circle cx="12.5" cy="26.5" r="3" fill="url(#brand-grad-ftr)"></circle>
+                <circle cx="27.5" cy="26.5" r="3" fill="url(#brand-grad-ftr)"></circle>
+            </svg>
+            <span>DanyAPI</span>
+        </div>
+        <div class="footer-links">
+            <a href="https://codeberg.org/DanyaVoredom/DanyAPI" target="_blank" rel="noopener">Codeberg</a>
+            <a href="https://t.me/DanyaVoredom" target="_blank" rel="noopener" data-i18n="footer_creator">Creator</a>
+            <a href="https://t.me/DanyAPIFree" target="_blank" rel="noopener" data-i18n="footer_channel">Telegram channel</a>
+        </div>
+        <div class="footer-note" data-i18n="footer_note">Built with FastAPI &amp; Python · reverse-engineered, not affiliated with DeepSeek, Alibaba, Sber or Yandex</div>
+    </div>
+</footer>
+
+<script src="script.js"></script>
+</body>
+</html>
