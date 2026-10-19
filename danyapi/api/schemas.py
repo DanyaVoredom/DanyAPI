@@ -2,7 +2,24 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import AliasChoices, BaseModel, Field, field_validator
+from pydantic import AliasChoices, BaseModel, Field, field_validator, model_validator
+
+REASONING_EFFORT_ALIASES = ("reasoning_effort", "reasoningeffort")
+
+THINKING_ON_VALUES = frozenset({"thinking", "enable", "enabled", "on", "true", "yes"})
+THINKING_OFF_VALUES = frozenset({"none", "off", "disable", "disabled", "false", "no", "0"})
+
+
+def _normalize_reasoning_effort_key(data: Any) -> Any:
+    if not isinstance(data, dict):
+        return data
+    for key in list(data):
+        if not isinstance(key, str) or key in REASONING_EFFORT_ALIASES:
+            continue
+        if key.replace("_", "").lower() == "reasoningeffort":
+            data["reasoning_effort"] = data.pop(key)
+            break
+    return data
 
 
 class DeepSeekStreamError(Exception):
@@ -84,6 +101,22 @@ class ChatCompletionRequest(BaseModel):
     functions: list[Any] | None = None
     function_call: Any = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def _reasoning_effort_alias(cls, data: Any) -> Any:
+        return _normalize_reasoning_effort_key(data)
+
+    @field_validator("thinking", mode="before")
+    @classmethod
+    def _thinking_flag(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            text = value.strip().lower()
+            if text in THINKING_ON_VALUES:
+                return True
+            if text in THINKING_OFF_VALUES:
+                return False
+        return value
+
 
 class CompletionRequest(BaseModel):
     model: str = Field(default="deepseek-v4.1-flash")
@@ -126,6 +159,7 @@ class ResponsesRequest(BaseModel):
     text: Any = None
     response_format: Any = None
     reasoning: Any = None
+    reasoning_effort: str | None = Field(default=None, validation_alias=AliasChoices("reasoning_effort", "reasoningeffort"))
     previous_response_id: str | None = None
     store: bool = True
     metadata: Any = None
@@ -134,3 +168,19 @@ class ResponsesRequest(BaseModel):
     session_id: str | None = None
     thinking: bool | None = None
     search: bool | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reasoning_effort_alias(cls, data: Any) -> Any:
+        return _normalize_reasoning_effort_key(data)
+
+    @field_validator("thinking", mode="before")
+    @classmethod
+    def _thinking_flag(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            text = value.strip().lower()
+            if text in THINKING_ON_VALUES:
+                return True
+            if text in THINKING_OFF_VALUES:
+                return False
+        return value

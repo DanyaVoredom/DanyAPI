@@ -245,6 +245,20 @@ def test_thinking_config_passes_a_boolean():
     assert "thinking" not in build_chat_request(base, "m")
 
 
+def test_thinking_config_reads_a_string():
+    base = {"messages": [{"role": "user", "content": "hi"}]}
+    assert build_chat_request({**base, "thinking": "enabled"}, "m")["thinking"] is True
+    assert build_chat_request({**base, "thinking": "thinking"}, "m")["thinking"] is True
+    assert build_chat_request({**base, "thinking": "off"}, "m")["thinking"] is False
+
+
+def test_build_chat_request_forwards_the_reasoning_effort():
+    base = {"messages": [{"role": "user", "content": "hi"}]}
+    assert build_chat_request({**base, "reasoning_effort": "thinking"}, "m")["reasoning_effort"] == "thinking"
+    assert build_chat_request({**base, "reasoningEffort": "max"}, "m")["reasoning_effort"] == "max"
+    assert "reasoning_effort" not in build_chat_request(base, "m")
+
+
 def test_cut_at_stop_sequence_skips_blocks_after_the_match():
     blocks = [{"type": "text", "text": "a END b"}, {"type": "text", "text": "more"}]
     remaining, matched = cut_at_stop_sequence(blocks, ["END"])
@@ -269,6 +283,13 @@ def test_responses_reasoning_effort_reads_the_effort():
     assert openai_mod._responses_reasoning_effort(req) == "high"
     plain = openai_mod.ResponsesRequest(model="deepseek-v4.1-flash", input="hi", reasoning={"effort": 5})
     assert openai_mod._responses_reasoning_effort(plain) is None
+
+
+def test_responses_reasoning_effort_reads_the_top_level_effort():
+    req = openai_mod.ResponsesRequest.model_validate({"model": "deepseek-v4.1-flash", "input": "hi", "reasoningEffort": "thinking"})
+    assert openai_mod._responses_reasoning_effort(req) == "thinking"
+    nested = openai_mod.ResponsesRequest(model="deepseek-v4.1-flash", input="hi", reasoning={"effort": "high"})
+    assert openai_mod._responses_reasoning_effort(nested) == "high"
 
 
 async def test_create_response_abandons_a_missing_record(monkeypatch):

@@ -486,7 +486,10 @@ async def usage_stats(request: Request) -> dict:
 
 
 def _responses_reasoning_effort(req: ResponsesRequest) -> str | None:
-    reasoning = req.reasoning
+    effort = getattr(req, "reasoning_effort", None)
+    if isinstance(effort, str) and effort.strip():
+        return effort.strip()
+    reasoning = getattr(req, "reasoning", None)
     if isinstance(reasoning, dict):
         effort = reasoning.get("effort")
         if isinstance(effort, str) and effort.strip():

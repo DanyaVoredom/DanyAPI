@@ -994,6 +994,35 @@ def test_reasoning_flag_reads_thinking_effort_and_off_values():
     assert chats_mod._reasoning_flag(_chat()) is None
 
 
+def test_reasoning_effort_key_is_read_in_any_case():
+    for key in ("reasoning_effort", "reasoningeffort", "reasoningEffort", "ReasoningEffort"):
+        request = ChatCompletionRequest.model_validate({key: "thinking"})
+        assert request.reasoning_effort == "thinking"
+        assert chats_mod._reasoning_flag(request) is True
+
+
+def test_thinking_flag_reads_the_string_values():
+    assert ChatCompletionRequest.model_validate({"thinking": "thinking"}).thinking is True
+    assert ChatCompletionRequest.model_validate({"thinking": "enabled"}).thinking is True
+    assert ChatCompletionRequest.model_validate({"thinking": "off"}).thinking is False
+    assert ChatCompletionRequest.model_validate({"thinking": "none"}).thinking is False
+
+
+async def test_deepseek_turns_on_thinking_for_the_camel_case_effort(monkeypatch):
+    captured = {}
+
+    async def collect_non_stream(**kwargs):
+        captured.update(kwargs)
+        return {"id": "c1", "choices": []}
+
+    monkeypatch.setattr(chats_mod, "_collect_non_stream", collect_non_stream)
+    request = ChatCompletionRequest.model_validate(
+        {"model": "deepseek-v4.1-flash", "messages": [{"role": "user", "content": "hi"}], "reasoningEffort": "thinking"}
+    )
+    await chats_mod._chat_completions_deepseek(request, pool=_Pool())
+    assert captured["thinking"] is True
+
+
 async def test_duckai_stream_and_busy_and_missing_pool(monkeypatch):
     async def stream_openai(**kwargs):
         yield 'data: {"id": "c1", "choices": []}\n\n'

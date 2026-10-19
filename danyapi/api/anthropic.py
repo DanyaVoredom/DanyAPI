@@ -14,6 +14,8 @@ from fastapi import HTTPException
 from danyapi.sseutil import StreamStopFilter, parse_sse
 from danyapi.tokens import count_messages_tokens, estimate_tokens
 
+from .schemas import THINKING_OFF_VALUES, THINKING_ON_VALUES
+
 log = logging.getLogger("danyapi.api.anthropic")
 
 DEFAULT_MAX_TOKENS = 4096
@@ -355,12 +357,27 @@ def _reject_top_k(value: Any) -> None:
 def _thinking_config(value: Any) -> bool | None:
     if isinstance(value, bool):
         return value
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text in THINKING_ON_VALUES:
+            return True
+        if text in THINKING_OFF_VALUES:
+            return False
+        return None
     if isinstance(value, dict):
         kind = value.get("type")
         if kind == "enabled":
             return True
         if kind == "disabled":
             return False
+    return None
+
+
+def _reasoning_effort(body: dict[str, Any]) -> str | None:
+    for key in ("reasoning_effort", "reasoningeffort", "reasoningEffort"):
+        value = body.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
     return None
 
 
@@ -382,6 +399,9 @@ def build_chat_request(body: dict[str, Any], model: str, session_id: str | None 
     thinking = _thinking_config(body.get("thinking"))
     if thinking is not None:
         payload["thinking"] = thinking
+    effort = _reasoning_effort(body)
+    if effort is not None:
+        payload["reasoning_effort"] = effort
     temperature = _as_ratio(body.get("temperature"), "temperature")
     if temperature is not None:
         payload["temperature"] = temperature
