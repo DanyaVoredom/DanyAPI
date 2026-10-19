@@ -59,6 +59,11 @@ def _reasoning_effort(model: str, value: Any) -> str | None:
     if not text:
         return None
     allowed, _toggle, known = _reasoning_options(model)
+    if text == "thinking":
+        if not known:
+            return text
+        ranked = sorted((item for item in allowed if item != "none"), key=lambda item: EFFORT_RANK.get(item, 0))
+        return ranked[-1] if ranked else None
     if not known:
         return None if text in REASONING_OFF_VALUES else text
     if text in allowed:

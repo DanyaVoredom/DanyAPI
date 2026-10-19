@@ -845,6 +845,7 @@ def test_reasoning_effort_keeps_and_clamps_a_supported_value(monkeypatch):
         ({"m-free": {"reasoning_options": [{"type": "effort", "values": ["low", "high", "max"]}]}}, 0.0),
     )
     assert _reasoning_effort("opencode/m-free", "max") == "max"
+    assert _reasoning_effort("opencode/m-free", "thinking") == "max"
     assert _reasoning_effort("opencode/m-free", "medium") == "low"
     assert _reasoning_effort("opencode/m-free", "minimal") == "low"
     assert _reasoning_effort("opencode/m-free", "none") is None
@@ -865,6 +866,7 @@ def test_reasoning_effort_needs_an_effort_option_to_be_forwarded(monkeypatch):
 def test_reasoning_effort_passes_through_without_catalog_metadata(monkeypatch):
     monkeypatch.setattr(client_mod, "_CATALOG_CACHE", ({}, 0.0))
     assert _reasoning_effort("opencode/unknown-free", "max") == "max"
+    assert _reasoning_effort("opencode/unknown-free", "thinking") == "thinking"
     assert _reasoning_effort("opencode/unknown-free", "none") is None
 
 

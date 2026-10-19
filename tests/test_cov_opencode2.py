@@ -80,8 +80,16 @@ class _NullStore:
 def test_reasoning_effort_skips_junk_catalog_options(monkeypatch):
     monkeypatch.setattr(client_mod, "_CATALOG_CACHE", ({"m": {"reasoning_options": ["junk", {"type": "effort", "values": ["low", 9]}]}}, 0.0))
     assert opencode_api._reasoning_effort("opencode/m", "medium") == "low"
+    assert opencode_api._reasoning_effort("opencode/m", "thinking") == "low"
     assert opencode_api._reasoning_effort("m", "   ") is None
     assert opencode_api._reasoning_effort("m", None) is None
+
+
+def test_chat_request_accepts_compact_reasoning_effort_alias():
+    from danyapi.api.schemas import ChatCompletionRequest
+
+    request = ChatCompletionRequest.model_validate({"reasoningeffort": "thinking"})
+    assert request.reasoning_effort == "thinking"
 
 
 async def test_body_bytes_returns_empty_when_content_raises():

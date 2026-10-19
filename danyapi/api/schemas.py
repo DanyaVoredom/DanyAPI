@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import AliasChoices, BaseModel, Field, field_validator
 
 
 class DeepSeekStreamError(Exception):
@@ -58,7 +58,7 @@ class ChatCompletionRequest(BaseModel):
     top_p: float | None = None
     thinking: bool | None = None
     search: bool | None = None
-    reasoning_effort: str | None = None
+    reasoning_effort: str | None = Field(default=None, validation_alias=AliasChoices("reasoning_effort", "reasoningeffort"))
     mcp: bool | None = None
     session_id: str | None = None
     user: str | None = None
