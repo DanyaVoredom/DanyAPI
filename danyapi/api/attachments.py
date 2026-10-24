@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from fastapi import HTTPException
 
 from ..deepseek.client import DeepSeekError
-from .powauth import _deepseek_status, _fresh_pow_upload_headers, _handle_account_error
+from .powauth import _deepseek_status, _fresh_pow_upload_headers, _handle_account_error, _is_invalid_pow_error
 from .schemas import ChatCompletionRequest
 
 log = logging.getLogger("danyapi.api")
@@ -164,18 +164,25 @@ async def _upload_attachments(account, attachments: list[Attachment], model_type
 
     async def _upload_one(att: Attachment, pow_headers) -> str:
         async with sem:
-            try:
-                info = await account.client.upload_file(
-                    att.data,
-                    att.name,
-                    att.content_type,
-                    model_type,
-                    thinking_enabled=thinking,
-                    pow_headers=pow_headers,
-                )
-            except DeepSeekError as exc:
-                _handle_account_error(account, exc)
-                raise HTTPException(_deepseek_status(exc), f"file upload failed: {exc}") from exc
+            headers = pow_headers
+            for attempt in range(2):
+                try:
+                    info = await account.client.upload_file(
+                        att.data,
+                        att.name,
+                        att.content_type,
+                        model_type,
+                        thinking_enabled=thinking,
+                        pow_headers=headers,
+                    )
+                    break
+                except DeepSeekError as exc:
+                    if attempt == 0 and _is_invalid_pow_error(exc):
+                        log.warning("deepseek upload pow response was rejected, retrying with a fresh challenge")
+                        headers = await _fresh_pow_upload_headers(account, force_fresh=True)
+                        continue
+                    _handle_account_error(account, exc)
+                    raise HTTPException(_deepseek_status(exc), f"file upload failed: {exc}") from exc
             file_id = info.get("id")
             if not file_id:
                 raise HTTPException(502, f"file upload failed for {att.name}: no file id")

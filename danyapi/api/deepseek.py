@@ -24,11 +24,13 @@ from .core import _error_detail
 from .models import _finish_reason, _output_truncated
 from .powauth import (
     DEEPSEEK_AUTH_ERROR_CODES,
+    INVALID_POW_CODE,
     _deepseek_error_detail,
     _deepseek_status,
     _drop_session,
     _fresh_pow_headers,
     _handle_account_error,
+    _is_invalid_pow_text,
 )
 from .retry import (
     MAX_RETRIES,
@@ -77,6 +79,11 @@ SYSTEM_FINGERPRINT = "fp_danyapi"
 
 
 _UNSET: Any = object()
+
+
+class _InvalidPowResponse(HTTPException):
+    def __init__(self, detail: str) -> None:
+        super().__init__(502, detail)
 
 
 RETRYABLE_FINISH_REASONS = {
@@ -183,6 +190,8 @@ async def _send_completion(
         text = body[:MAX_ERROR_BODY_CHARS].decode("utf-8", errors="replace")
         if _message_too_frequent_text(text) is not None:
             raise HTTPException(429, text)
+        if _is_invalid_pow_text(text):
+            raise _InvalidPowResponse(text)
         raise HTTPException(resp.status_code, text)
 
     content_type = resp.headers.get("content-type", "")
@@ -194,25 +203,33 @@ async def _send_completion(
             text = body[:MAX_ERROR_BODY_CHARS].decode("utf-8", errors="replace")
             if _message_too_frequent_text(text) is not None:
                 raise HTTPException(429, text) from exc
+            if _is_invalid_pow_text(text):
+                raise _InvalidPowResponse(text) from exc
             raise HTTPException(502, text) from exc
         if not isinstance(payload, dict):
             raise HTTPException(502, "unexpected non-stream response")
         data = payload.get("data") or {}
         if not isinstance(data, dict):
             data = {}
-        if data.get("biz_code"):
-            code = data["biz_code"]
-            detail = f"DeepSeek error {code}: {data.get('biz_msg')}"
-            status = 401 if _is_auth_error_code(code) else 502
+        biz_code = data.get("biz_code")
+        biz_message = data.get("biz_msg")
+        if biz_code:
+            detail = f"DeepSeek error {biz_code}: {biz_message}"
+            status = 401 if _is_auth_error_code(biz_code) else 502
             if _message_too_frequent_text(detail) is not None:
                 status = 429
+            if status == 502 and (biz_code == INVALID_POW_CODE or _is_invalid_pow_text(f"{biz_code} {biz_message}")):
+                raise _InvalidPowResponse(detail)
             raise HTTPException(status, detail)
         if payload.get("code"):
             code = payload["code"]
-            detail = f"DeepSeek error {code}: {payload.get('msg') or payload.get('message')}"
+            message = payload.get("msg") or payload.get("message")
+            detail = f"DeepSeek error {code}: {message}"
             status = 401 if _is_auth_error_code(code) else 502
             if _message_too_frequent_text(detail) is not None:
                 status = 429
+            if status == 502 and (code == INVALID_POW_CODE or _is_invalid_pow_text(f"{code} {message}")):
+                raise _InvalidPowResponse(detail)
             raise HTTPException(status, detail)
         raise HTTPException(502, "unexpected non-stream response")
     return resp
@@ -335,7 +352,13 @@ def _input_exceeds_hint_from_http(exc: HTTPException) -> dict | None:
 
 async def _send_with_auth(account, *args, **kwargs):
     try:
-        return await _send_completion(*args, **kwargs)
+        try:
+            return await _send_completion(*args, **kwargs)
+        except _InvalidPowResponse:
+            log.warning("deepseek pow response was rejected, retrying with a fresh challenge")
+            call_args = list(args)
+            call_args[1] = await _fresh_pow_headers(account, force_fresh=True)
+            return await _send_completion(*call_args, **kwargs)
     except HTTPException as exc:
         if exc.status_code in (401, 403):
             account.mark_broken()

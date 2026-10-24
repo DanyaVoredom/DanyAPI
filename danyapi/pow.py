@@ -61,6 +61,8 @@ _KILL_WAIT_SEC = 5.0
 _CHALLENGE_BYTES = 32
 _MAX_CHALLENGE_CHARS = 256
 _MAX_SALT_CHARS = 96
+_SECONDS_TIMESTAMP_LIMIT = 100_000_000_000
+_POW_SAFETY_WINDOW_SEC = 30.0
 
 _SOLVER_ENV_ALLOWLIST = frozenset(
     {
@@ -466,15 +468,33 @@ def _validated_challenge(challenge_hex: Any, salt: Any) -> tuple[str, str]:
     return challenge_hex, salt
 
 
+def _expire_at_seconds(value: Any) -> float | None:
+    number = _parse_number(value)
+    if number is None or number <= 0:
+        return None
+    if number >= _SECONDS_TIMESTAMP_LIMIT:
+        return number / 1000.0
+    return float(number)
+
+
 class PowManager:
     def __init__(self) -> None:
         self._lock = asyncio.Lock()
         self._header: dict | None = None
+        self._header_expires_at: float | None = None
         self._refill: asyncio.Task | None = None
         self._building: asyncio.Task | None = None
         self._children = SolverChildren()
 
-    async def _build(self, fetch) -> dict:
+    def _header_is_fresh(self, now: float) -> bool:
+        if self._header is None:
+            return False
+        expires_at = self._header_expires_at
+        if expires_at is None:
+            return True
+        return expires_at > now + _POW_SAFETY_WINDOW_SEC
+
+    async def _build(self, fetch) -> tuple[dict, float]:
         challenge = await fetch()
         missing = [k for k in ("challenge", "salt", "algorithm", "signature", "target_path") if not challenge.get(k)]
         if missing:
@@ -482,8 +502,11 @@ class PowManager:
         challenge_hex, salt = _validated_challenge(challenge["challenge"], challenge["salt"])
         expire_at = _parse_number(challenge.get("expire_at"))
         difficulty = _parse_number(challenge.get("difficulty"))
-        if expire_at is None or expire_at < 0:
+        expires_at = _expire_at_seconds(expire_at)
+        if expire_at is None or expires_at is None:
             raise RuntimeError("pow challenge has invalid expire_at")
+        if expires_at <= time.time() + _POW_SAFETY_WINDOW_SEC:
+            raise RuntimeError("pow challenge has already expired")
         if difficulty is None or difficulty <= 0:
             raise RuntimeError("pow challenge has invalid difficulty")
         if difficulty > _SOLVER_DIFFICULTY_LIMIT:
@@ -507,9 +530,9 @@ class PowManager:
             "target_path": challenge["target_path"],
         }
         raw = json.dumps(payload, separators=(",", ":")).encode()
-        return {"X-DS-PoW-Response": base64.b64encode(raw).decode()}
+        return {"X-DS-PoW-Response": base64.b64encode(raw).decode()}, expires_at
 
-    async def _ensure_build(self, fetch) -> dict:
+    async def _ensure_build(self, fetch) -> tuple[dict, float]:
         current = self._building
         if current is None or current.done():
             current = asyncio.create_task(self._build(fetch))
@@ -525,12 +548,14 @@ class PowManager:
 
     async def _refill_if_empty(self, fetch) -> None:
         try:
-            if self._header is not None:
-                return
-            header = await self._ensure_build(fetch)
             async with self._lock:
-                if self._header is None:
+                if self._header_is_fresh(time.time()):
+                    return
+            header, expires_at = await self._ensure_build(fetch)
+            async with self._lock:
+                if self._header is None or not self._header_is_fresh(time.time()):
                     self._header = header
+                    self._header_expires_at = expires_at
         except Exception as exc:
             log.warning("pow prefetch failed: %s", exc)
         finally:
@@ -558,16 +583,16 @@ class PowManager:
         if killed:
             log.warning("killed %d running pow solver process(es)", killed)
 
-    async def make_header(self, fetch) -> dict:
+    async def make_header(self, fetch, force_fresh: bool = False) -> dict:
         async with self._lock:
-            if self._header is not None:
+            header = None
+            if not force_fresh and self._header_is_fresh(time.time()):
                 header = self._header
-                self._header = None
-            else:
-                header = None
+            self._header = None
+            self._header_expires_at = None
         if header is not None:
             self._kick_refill(fetch)
             return header
-        header = await self._ensure_build(fetch)
+        header, _expires_at = await self._build(fetch)
         self._kick_refill(fetch)
         return header

@@ -7,6 +7,7 @@ import shutil
 import subprocess  # nosec B404
 import sys
 import tempfile
+import time
 from contextlib import suppress
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -440,6 +441,9 @@ class _FakeClock:
     def monotonic(self) -> float:
         return self.now
 
+    def time(self) -> float:
+        return self.now
+
 
 def _recording_solver(clock: _FakeClock, seen: list, name: str, cost: float):
     def solver(challenge_hex, salt, expire_at, difficulty, budget, children=None):
@@ -654,12 +658,12 @@ def _valid_challenge():
         "algorithm": "alg",
         "signature": "sig",
         "target_path": "/api/v0/chat/completion",
-        "expire_at": 1700000000000,
+        "expire_at": int(time.time() * 1000) + 300_000,
         "difficulty": 5,
     }
 
 
-def test_simultaneous_requests_share_one_solve():
+def test_simultaneous_requests_build_unique_headers():
     from danyapi.pow import PowManager
 
     async def run():
@@ -676,9 +680,9 @@ def test_simultaneous_requests_share_one_solve():
 
         with patch("danyapi.pow.solve_challenge", new=fake_solve):
             headers = await asyncio.gather(*[pm.make_header(fetch) for _ in range(8)])
-        assert len({id(header) for header in headers}) == 1
-        assert started == 1
-        assert fetch.await_count == 1
+        assert len({id(header) for header in headers}) == 8
+        assert started == 8
+        assert fetch.await_count == 8
         pm.close()
 
     asyncio.run(run())
