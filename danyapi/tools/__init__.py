@@ -262,6 +262,7 @@ from .prompt import (
     render_json_mode,
     render_message,
     render_tool_schema,
+    tool_tail_reminder,
 )
 from .repair import (
     clean_calls,
@@ -521,5 +522,6 @@ __all__ = [
     "tool_call_deltas",
     "tool_schema_detail",
     "tool_schema_map",
+    "tool_tail_reminder",
     "tool_visible",
 ]

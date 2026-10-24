@@ -317,6 +317,14 @@ def test_clean_tool_arguments_leaves_an_unbalanced_fragment_alone():
     assert clean_tool_arguments('dsml {"query": 1') == 'dsml {"query": 1'
 
 
+def test_json_duplicate_key_keeps_first_value():
+    from danyapi.tools.jsonfix import _duplicate_keys, _json_loads
+
+    assert _json_loads('{"a": 1, "a": 2}') == {"a": 1}
+    assert _duplicate_keys('{"a": 1, "a": 2}') == ["a"]
+    assert _duplicate_keys('{"a": 1}') == []
+
+
 def test_tool_call_boundary_clamps_start_to_the_text_end():
     assert tool_call_boundary("ab", 3) == (-1, False)
     assert tool_call_boundary("ab", 99) == (-1, False)

@@ -242,11 +242,9 @@ _render_cache_lock = threading.Lock()
 _RENDER_CACHE_MAX = 64
 
 
-def render_tool_schema(tools: list[Any] | None, tool_choice: Any = None) -> str | None:
-    if not tools:
-        return None
+def _tool_functions(tools: list[Any] | None) -> list[dict]:
     functions: list[dict] = []
-    for tool in tools:
+    for tool in tools or ():
         fn = _tool_function(tool)
         if fn is None or not isinstance(fn.get("name"), str):
             continue
@@ -256,6 +254,13 @@ def render_tool_schema(tools: list[Any] | None, tool_choice: Any = None) -> str 
         if name != fn["name"]:
             fn = {**fn, "name": name}
         functions.append(fn)
+    return functions
+
+
+def render_tool_schema(tools: list[Any] | None, tool_choice: Any = None) -> str | None:
+    if not tools:
+        return None
+    functions = _tool_functions(tools)
     if not functions:
         return None
     choice = _choice_name(tool_choice)
@@ -470,7 +475,24 @@ def _render_history(messages: list[Any]) -> str:
     return "\n\n".join(parts)
 
 
-def _render_tool_tail(messages: list[Any], remind: bool = True) -> str:
+def tool_tail_reminder(tools: list[Any] | None, tool_choice: Any = None) -> str:
+    if _choice_name(tool_choice) == "none":
+        return TOOL_TAIL_REMINDER
+    functions = _tool_functions(tools)
+    if not functions:
+        return TOOL_TAIL_REMINDER
+    examples = _example_blocks(functions)
+    if not examples:
+        return TOOL_TAIL_REMINDER
+    return f"{TOOL_TAIL_REMINDER}\n{examples.rstrip()}\n"
+
+
+def _render_tool_tail(
+    messages: list[Any],
+    remind: bool = True,
+    tools: list[Any] | None = None,
+    tool_choice: Any = None,
+) -> str:
     parts = []
     for msg in messages:
         role = _msg_field(msg, "role", None)
@@ -479,7 +501,7 @@ def _render_tool_tail(messages: list[Any], remind: bool = True) -> str:
             if block:
                 parts.append(block)
     if remind:
-        parts.append(TOOL_TAIL_REMINDER)
+        parts.append(tool_tail_reminder(tools, tool_choice))
     return "\n\n".join(parts)
 
 
@@ -604,7 +626,7 @@ def build_prompt(
     if has_session:
         tail = _tail_after_last_user(messages)
         if is_tool_round(tail):
-            return _render_tool_tail(tail, remind=tools_allowed), tools_allowed
+            return _render_tool_tail(tail, remind=tools_allowed, tools=tools, tool_choice=tool_choice), tools_allowed
         base = extract_last_user(messages)
         blocks = []
         if json_block:

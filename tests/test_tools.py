@@ -616,7 +616,9 @@ def test_build_prompt_tool_round_sends_results_and_format_reminder():
     assert '<tool_result id="c1">22C</tool_result>' in prompt
     assert "Continue the conversation" in prompt
     assert "The format is exactly:" in prompt
-    assert "get_weather" not in prompt
+    assert 'Examples of correct calls' in prompt
+    assert '<invoke name="get_weather">' in prompt
+    assert prompt.index('Examples of correct calls') > prompt.index("The format is exactly:")
 
 
 def test_parse_tool_calls_strips_dsml_from_arguments():

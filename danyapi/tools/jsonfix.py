@@ -292,8 +292,40 @@ def _reject_overflow(value: str) -> float:
     return number
 
 
+def _keep_first_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key not in result:
+            result[key] = value
+    return result
+
+
 def _json_loads(text: str) -> Any:
-    return json.loads(text, parse_constant=_reject_constant, parse_float=_reject_overflow)
+    return json.loads(
+        text,
+        parse_constant=_reject_constant,
+        parse_float=_reject_overflow,
+        object_pairs_hook=_keep_first_pairs,
+    )
+
+
+def _duplicate_keys(text: str) -> list[str]:
+    found: list[str] = []
+
+    def hook(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in result:
+                found.append(key)
+            else:
+                result[key] = value
+        return result
+
+    try:
+        json.loads(text, object_pairs_hook=hook)
+    except (json.JSONDecodeError, TypeError, ValueError, RecursionError):
+        return []
+    return found
 
 
 def _json_candidates(text: str) -> Iterator[str]:

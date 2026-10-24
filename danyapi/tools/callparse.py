@@ -1083,7 +1083,7 @@ def _repair_arguments(arguments: str) -> str:
 
 
 def clean_tool_arguments(arguments: str) -> str:
-    if not isinstance(arguments, str) or not _dsml_present(arguments):
+    if not isinstance(arguments, str) or not arguments.strip():
         return arguments
     strict = True
     try:
