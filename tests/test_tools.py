@@ -1535,7 +1535,7 @@ def test_tool_schema_map():
         {"function": {"name": "b"}},
     ]
     result = tool_schema_map(tools)
-    assert result == {"a": {"x": "integer", "y": "string"}, "b": {}}
+    assert result == {"a": {"x": "integer", "y": "string", "z": None}, "b": {}}
 
 
 def test_xml_invoke_inline_json():

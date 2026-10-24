@@ -8,7 +8,7 @@ from difflib import get_close_matches
 from functools import lru_cache
 from typing import Any
 
-from .common import ToolCall, _tool_function, dumps_arguments
+from .common import _ARGS_ALIASES, ToolCall, _tool_function, dumps_arguments
 from .jsonfix import _coerce_bool_literal, _coerce_scalar, _loads_lenient
 
 _FUZZY_NAME_CUTOFF = 0.8
@@ -164,23 +164,97 @@ def _fuzzy_known_name(name: str, tool_schemas: dict[str, dict[str, Any]]) -> str
     return _fuzzy_tool_name(key, keys)
 
 
+def _call_name_variants(name: str) -> tuple[str, ...]:
+    variants = [name]
+    stripped = name.strip().strip("`'\"")
+    if stripped and stripped != name:
+        variants.append(stripped)
+    for separator in ("::", "__", ".", "/", "\\", ":"):
+        if separator not in stripped:
+            continue
+        tail = stripped.rsplit(separator, 1)[-1].strip()
+        if tail and tail not in variants:
+            variants.append(tail)
+    return tuple(variants)
+
+
 def _normalize_call_name(name: str, tool_schemas: dict[str, dict[str, Any]] | None) -> str:
     if not isinstance(tool_schemas, dict) or not tool_schemas or name in tool_schemas:
         return name
     keys, seed = _schema_scope(tool_schemas)
-    hit = _folded_names(keys).get(_casefold(name))
-    if hit is not None:
-        return hit
-    hit = _compact_names(keys).get(_name_key(name))
-    if hit is not None:
-        return hit
-    return _resolve_alias(name, seed) or _fuzzy_known_name(name, tool_schemas) or name
+    folded = _folded_names(keys)
+    compact = _compact_names(keys)
+    variants = _call_name_variants(name)
+    for variant in variants:
+        hit = folded.get(_casefold(variant))
+        if hit is not None:
+            return hit
+        hit = compact.get(_name_key(variant))
+        if hit is not None:
+            return hit
+        hit = _resolve_alias(variant, seed)
+        if hit is not None:
+            return hit
+    for variant in variants:
+        hit = _fuzzy_known_name(variant, tool_schemas)
+        if hit is not None:
+            return hit
+    return name
 
 
 _tool_schema_map_cache: dict[tuple[Any, ...], dict[str, dict[str, Any]]] = {}
 _tool_schema_map_cache_lock = threading.Lock()
 _TOOL_SCHEMA_MAP_CACHE_MAX = 256
 _SIG_DEPTH_MAX = 24
+
+
+class _ToolSchemaMap(dict):
+    __slots__ = ("closed", "nullable")
+
+    closed: frozenset[str]
+    nullable: dict[str, frozenset[str]]
+
+
+def _additional_allowed(value: Any) -> bool:
+    return value is True or isinstance(value, dict)
+
+
+def _prop_nullable(spec: Any) -> bool:
+    if not isinstance(spec, dict):
+        return False
+    typ = spec.get("type")
+    if typ == "null":
+        return True
+    if isinstance(typ, list) and "null" in typ:
+        return True
+    for key in ("anyOf", "oneOf"):
+        options = spec.get(key)
+        if not isinstance(options, list):
+            continue
+        for option in options:
+            if isinstance(option, dict):
+                option_type = option.get("type")
+                if option_type == "null" or (isinstance(option_type, list) and "null" in option_type):
+                    return True
+    return False
+
+
+def _schema_shape(fn: dict) -> tuple[bool, bool]:
+    params = _schema_params(fn)
+    if params is None and "parameters" not in fn:
+        return True, False
+    if not isinstance(params, dict):
+        return False, True
+    properties = params.get("properties")
+    if not isinstance(properties, dict):
+        return False, True
+    opened = _additional_allowed(params.get("additionalProperties"))
+    if not opened:
+        for prop, spec in properties.items():
+            if isinstance(prop, str) and not isinstance(spec, dict):
+                opened = True
+                break
+    return True, opened
 
 
 def _tools_signature(tools: list[Any]) -> tuple[Any, ...]:
@@ -275,7 +349,9 @@ def tool_schema_map(tools: list[Any] | None) -> dict[str, dict[str, Any]]:
     cached = _tool_schema_map_cache.get(key)
     if cached is not None:
         return cached
-    result: dict[str, dict[str, Any]] = {}
+    result: _ToolSchemaMap = _ToolSchemaMap()
+    closed: set[str] = set()
+    nullable: dict[str, frozenset[str]] = {}
     for tool in tools:
         if not isinstance(tool, dict):
             continue
@@ -288,20 +364,28 @@ def tool_schema_map(tools: list[Any] | None) -> dict[str, dict[str, Any]]:
         name = name.strip()
         params = _schema_params(fn)
         prop_types: dict[str, Any] = {}
+        nullable_props: set[str] = set()
         properties = params.get("properties") if isinstance(params, dict) else None
         if isinstance(properties, dict):
             for prop, spec in properties.items():
                 if not isinstance(prop, str) or not isinstance(spec, dict):
                     continue
-                typ = _resolved_prop_type(spec)
-                if typ:
-                    prop_types[prop] = typ
+                prop_types[prop] = _resolved_prop_type(spec)
+                if _prop_nullable(spec):
+                    nullable_props.add(prop)
         aliases = fn.get("aliases")
         if isinstance(aliases, (list, tuple)):
             cleaned = [a for a in aliases if isinstance(a, str) and a.strip()]
             if cleaned:
                 prop_types["_aliases"] = cleaned
+        enumerable, opened = _schema_shape(fn)
+        if enumerable and not opened:
+            closed.add(name)
+        if nullable_props:
+            nullable[name] = frozenset(nullable_props)
         result[name] = prop_types
+    result.closed = frozenset(closed)
+    result.nullable = nullable
     with _tool_schema_map_cache_lock:
         cached = _tool_schema_map_cache.get(key)
         if cached is not None:
@@ -312,7 +396,7 @@ def tool_schema_map(tools: list[Any] | None) -> dict[str, dict[str, Any]]:
     return result
 
 
-_FIX_MODES = frozenset({"report", "safe", "full"})
+_FIX_MODES = frozenset({"report", "safe", "full", "auto"})
 _FIX_FUZZY_PARAM_MIN = 4
 _FIX_FUZZY_PARAM_CUTOFF = 0.85
 _FIX_FUZZY_ENUM_MIN = 2
@@ -341,6 +425,7 @@ def tool_schema_detail(tools: list[Any] | None) -> dict[str, dict[str, Any]]:
         param_aliases: dict[str, list[str]] = {}
         param_names: list[str] = []
         required: list[str] = []
+        nullable: list[str] = []
         if isinstance(params, dict):
             req = params.get("required")
             if isinstance(req, list):
@@ -354,6 +439,8 @@ def tool_schema_detail(tools: list[Any] | None) -> dict[str, dict[str, Any]]:
                     typ = _resolved_prop_type(spec)
                     if typ:
                         types[prop] = typ
+                    if _prop_nullable(spec):
+                        nullable.append(prop)
                     enum_values = spec.get("enum")
                     if isinstance(enum_values, list) and enum_values:
                         enums[prop] = list(enum_values)
@@ -377,6 +464,7 @@ def tool_schema_detail(tools: list[Any] | None) -> dict[str, dict[str, Any]]:
         raw_aliases = fn.get("aliases")
         if isinstance(raw_aliases, (list, tuple)):
             name_aliases = [a for a in raw_aliases if isinstance(a, str) and a.strip()]
+        _enumerable, opened = _schema_shape(fn)
         result[name] = {
             "types": types,
             "required": required,
@@ -386,6 +474,8 @@ def tool_schema_detail(tools: list[Any] | None) -> dict[str, dict[str, Any]]:
             "param_aliases": param_aliases,
             "params": param_names,
             "name_aliases": name_aliases,
+            "nullable": nullable,
+            "open": opened,
         }
     return result
 
@@ -423,6 +513,21 @@ def _resolve_arg_key(
         for alias in aliases:
             if _casefold(alias) == folded or _name_key(alias) == compact:
                 return prop, "alias"
+    for variant in _call_name_variants(key):
+        if variant == key:
+            continue
+        hit = _folded_names(known_props).get(_casefold(variant))
+        if hit is not None:
+            return hit, "casefold"
+        hit = _compact_names(known_props).get(_name_key(variant))
+        if hit is not None:
+            return hit, "compact"
+        variant_folded = _casefold(variant)
+        variant_compact = _name_key(variant)
+        for prop, aliases in param_aliases.items():
+            for alias in aliases:
+                if _casefold(alias) == variant_folded or _name_key(alias) == variant_compact:
+                    return prop, "alias"
     if len(compact) >= _FIX_FUZZY_PARAM_MIN:
         hit = _fuzzy_arg_key(compact, known_props)
         if hit is not None:
@@ -488,6 +593,21 @@ def _coerce_by_type(value: Any, json_type: Any) -> tuple[Any, bool]:
         if isinstance(value, str) and value.strip().lower() in ("null", "none", "~"):
             return None, True
         return value, False
+    if json_type in ("object", "array"):
+        if not isinstance(value, str):
+            return value, False
+        stripped = value.strip()
+        if not stripped.startswith(("{", "[")):
+            return value, False
+        try:
+            parsed = _loads_lenient(stripped)
+        except (ValueError, TypeError, RecursionError):
+            return value, False
+        if json_type == "object" and isinstance(parsed, dict):
+            return parsed, True
+        if json_type == "array" and isinstance(parsed, list):
+            return parsed, True
+        return value, False
     return value, False
 
 
@@ -510,6 +630,86 @@ def _known_param_names(
     return tuple(names)
 
 
+def _canonical_schema_name(name: str, tool_schemas: dict[str, dict[str, Any]]) -> str:
+    if name in tool_schemas:
+        return name
+    return _normalize_call_name(name, tool_schemas)
+
+
+def _schema_closed(
+    tool_schemas: dict[str, dict[str, Any]],
+    name: str,
+    spec: dict[str, Any],
+    details_spec: dict[str, Any] | None,
+) -> bool:
+    if isinstance(details_spec, dict):
+        opened = details_spec.get("open")
+        if isinstance(opened, bool):
+            return not opened
+    closed = getattr(tool_schemas, "closed", None)
+    if isinstance(closed, (set, frozenset)):
+        return _canonical_schema_name(name, tool_schemas) in closed
+    if spec:
+        keys = [key for key in spec if key != "_aliases"]
+        if keys and all(isinstance(spec[key], str) or spec[key] is None for key in keys):
+            return True
+    return False
+
+
+def _nullable_names(
+    tool_schemas: dict[str, dict[str, Any]],
+    name: str,
+    details_spec: dict[str, Any] | None,
+) -> frozenset[str]:
+    if isinstance(details_spec, dict):
+        raw = details_spec.get("nullable")
+        if isinstance(raw, (list, tuple, set, frozenset)):
+            return frozenset(item for item in raw if isinstance(item, str))
+    nullable = getattr(tool_schemas, "nullable", None)
+    if isinstance(nullable, dict):
+        return nullable.get(_canonical_schema_name(name, tool_schemas), frozenset())
+    return frozenset()
+
+
+def _unwrap_argument_wrappers(
+    parsed: dict[str, Any],
+    known_props: tuple[str, ...],
+    param_aliases: dict[str, Any],
+) -> tuple[dict[str, Any], list[str]]:
+    if not parsed or not known_props:
+        return parsed, []
+    unwrapped: list[str] = []
+    for key in list(parsed):
+        value = parsed[key]
+        if key in known_props:
+            continue
+        if isinstance(value, str):
+            if key not in _ARGS_ALIASES:
+                continue
+            text = value.strip()
+            if not text.startswith("{"):
+                continue
+            try:
+                nested = _loads_lenient(text)
+            except (ValueError, TypeError, RecursionError):
+                continue
+            if not isinstance(nested, dict):
+                continue
+        elif isinstance(value, dict):
+            nested = value
+        else:
+            continue
+        if not nested:
+            continue
+        if not any(_resolve_arg_key(item, known_props, param_aliases)[0] is not None for item in nested):
+            continue
+        for nested_key, nested_value in nested.items():
+            parsed.setdefault(nested_key, nested_value)
+        del parsed[key]
+        unwrapped.append(key)
+    return parsed, unwrapped
+
+
 def fix_tool_calls(
     calls: list[ToolCall],
     tool_schemas: dict[str, dict[str, Any]] | None,
@@ -526,12 +726,13 @@ def fix_tool_calls(
     fixes: list[dict[str, Any]] = []
     warnings: list[dict[str, Any]] = []
     result: list[ToolCall] = []
-    apply_fixes = mode in ("safe", "full")
-    drop_unknown = mode == "full"
+    apply_fixes = mode in ("safe", "full", "auto")
+    drop_unknown = mode in ("full", "auto")
     for call in calls:
-        spec = details.get(call.name)
-        if isinstance(spec, dict):
+        details_spec = details.get(call.name)
+        if isinstance(details_spec, dict):
             schema_known = True
+            spec = details_spec
         else:
             resolved = _schema_for_name(schemas, call.name) if schemas else None
             if resolved is None and (schemas or details):
@@ -540,6 +741,8 @@ def fix_tool_calls(
                 continue
             spec = {"types": {key: value for key, value in (resolved or {}).items() if key != "_aliases"}}
             schema_known = resolved is not None
+        drop_call = drop_unknown and schema_known and (mode == "full" or _schema_closed(schemas, call.name, spec, details_spec))
+        nullable_props = _nullable_names(schemas, call.name, details_spec) if mode == "auto" else frozenset()
         raw_types = spec.get("types")
         types: dict[str, Any] = raw_types if isinstance(raw_types, dict) else {}
         raw_enums = spec.get("enums")
@@ -561,6 +764,9 @@ def fix_tool_calls(
             result.append(call)
             continue
         known_props = _known_param_names(spec, types, enums, defaults, bounds, param_aliases)
+        parsed, unwrapped = _unwrap_argument_wrappers(parsed, known_props, param_aliases)
+        for key in unwrapped:
+            fixes.append({"call_id": call.id, "kind": "unwrap", "param": key})
         rebuilt: dict[str, Any] = {}
         unknowns: list[str] = []
         for key, value in parsed.items():
@@ -585,7 +791,14 @@ def fix_tool_calls(
         coerced: dict[str, Any] = {}
         for key, value in rebuilt.items():
             is_default = key in default_keys
-            if is_default and value is None:
+            if mode == "auto" and not is_default and value is None and key not in required:
+                type_name = types.get(key)
+                if type_name not in (None, "null") and key not in nullable_props:
+                    fixes.append({"call_id": call.id, "kind": "drop_null", "param": key})
+                    continue
+            if value is None and key in nullable_props:
+                new_value, changed = None, False
+            elif is_default and value is None:
                 new_value, changed = value, False
             else:
                 new_value, changed = _coerce_by_type(value, types.get(key))
@@ -604,10 +817,23 @@ def fix_tool_calls(
             if isinstance(bound, dict) and isinstance(new_value, (int, float)) and not isinstance(new_value, bool):
                 low = bound.get("minimum")
                 high = bound.get("maximum")
-                if isinstance(low, (int, float)) and new_value < low and not is_default:
-                    warnings.append({"call_id": call.id, "kind": "out_of_range", "param": key, "value": new_value, "minimum": low})
-                if isinstance(high, (int, float)) and new_value > high and not is_default:
-                    warnings.append({"call_id": call.id, "kind": "out_of_range", "param": key, "value": new_value, "maximum": high})
+                if mode == "auto" and not is_default:
+                    if isinstance(low, (int, float)) and new_value < low:
+                        fixes.append({"call_id": call.id, "kind": "clamp", "param": key, "from": new_value, "to": low})
+                        new_value = low
+                    elif isinstance(high, (int, float)) and new_value > high:
+                        fixes.append({"call_id": call.id, "kind": "clamp", "param": key, "from": new_value, "to": high})
+                        new_value = high
+                else:
+                    if isinstance(low, (int, float)) and new_value < low and not is_default:
+                        warnings.append({"call_id": call.id, "kind": "out_of_range", "param": key, "value": new_value, "minimum": low})
+                    if isinstance(high, (int, float)) and new_value > high and not is_default:
+                        warnings.append({"call_id": call.id, "kind": "out_of_range", "param": key, "value": new_value, "maximum": high})
+            if mode == "auto" and not is_default:
+                type_name = types.get(key)
+                if new_value == "" and key not in required and type_name in ("integer", "number", "boolean", "object", "array"):
+                    fixes.append({"call_id": call.id, "kind": "drop_empty", "param": key})
+                    continue
             coerced[key] = new_value
         for key in applied_defaults:
             fixes.append({"call_id": call.id, "kind": "default", "param": key, "to": coerced[key]})
@@ -617,7 +843,7 @@ def fix_tool_calls(
         for key in unknowns:
             warnings.append({"call_id": call.id, "kind": "unknown_param", "param": key})
         if apply_fixes:
-            if drop_unknown and schema_known:
+            if drop_call:
                 for key in unknowns:
                     coerced.pop(key, None)
             new_arguments = dumps_arguments(coerced)

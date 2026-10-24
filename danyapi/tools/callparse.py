@@ -1341,6 +1341,8 @@ def parse_tool_calls(
         normalized = _dedupe_calls(normalized)[0]
         if fix_mode:
             normalized = fix_tool_calls(normalized, tool_schemas, tool_details, fix_mode)
+        elif isinstance(tool_schemas, dict) and tool_schemas:
+            normalized = fix_tool_calls(normalized, tool_schemas, tool_details, "auto")
     except Exception:
         logger.debug("tool call parsing failed", exc_info=True)
         return None
