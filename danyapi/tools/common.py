@@ -115,6 +115,10 @@ class ToolCall:
     @classmethod
     def create(cls, name: str, arguments: Any) -> ToolCall:
         call_id = f"call_{uuid.uuid4().hex[:12]}"
+        if isinstance(name, str):
+            stripped = name.strip()
+            if stripped:
+                name = stripped
         arguments = cls._normalise_arguments(name, arguments)
         if isinstance(arguments, str):
             args_text = arguments

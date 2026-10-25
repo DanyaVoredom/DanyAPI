@@ -1114,8 +1114,18 @@ def _lenient_arguments(arguments: str) -> Any:
 
 
 def _clean_call(call: ToolCall) -> ToolCall:
-    cleaned = clean_tool_arguments(_repair_arguments(call.arguments))
-    if cleaned == call.arguments:
+    arguments = call.arguments
+    if not isinstance(arguments, str) or not arguments.strip():
+        return call
+    try:
+        json.loads(arguments)
+    except (ValueError, RecursionError):
+        cleaned = clean_tool_arguments(_repair_arguments(arguments))
+    else:
+        if not _dsml_present(arguments):
+            return call
+        cleaned = clean_tool_arguments(arguments)
+    if cleaned == arguments:
         return call
     return ToolCall(call.id, call.name, cleaned)
 
@@ -1343,6 +1353,7 @@ def parse_tool_calls(
             normalized = fix_tool_calls(normalized, tool_schemas, tool_details, fix_mode)
         elif isinstance(tool_schemas, dict) and tool_schemas:
             normalized = fix_tool_calls(normalized, tool_schemas, tool_details, "auto")
+        normalized = _dedupe_calls(normalized)[0]
     except Exception:
         logger.debug("tool call parsing failed", exc_info=True)
         return None

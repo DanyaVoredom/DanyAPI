@@ -166,3 +166,69 @@ def test_fix_tool_calls_still_fixes_default_value_types():
     report = {"fixes": [], "warnings": []}
     fixed = fix_tool_calls([ToolCall.create("g", {})], tool_schema_map(tools), tool_schema_detail(tools), "full", report)
     assert json.loads(fixed[0].arguments) == {"mode": 5}
+
+
+def test_parse_tool_calls_dedupes_after_argument_coercion():
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": "g",
+                "parameters": {"type": "object", "properties": {"n": {"type": "integer"}}},
+            },
+        }
+    ]
+    text = '{"tool_calls": [{"name": "g", "arguments": {"n": "1"}}, {"name": "g", "arguments": {"n": 1}}]}'
+    parsed = parse_tool_calls(text, tool_schema_map(tools), tool_schema_detail(tools))
+    assert parsed is not None
+    calls, _wrapper = parsed
+    assert [(call.name, call.arguments) for call in calls] == [("g", '{"n": 1}')]
+
+
+def test_tool_call_name_is_trimmed():
+    parsed = parse_tool_calls('{"tool_calls": [{"name": "  g  ", "arguments": {"n": 1}}]}')
+    assert parsed is not None
+    assert parsed[0][0].name == "g"
+
+
+def test_dsml_filter_bounds_a_never_closed_marker():
+    filt = DsmlFilter()
+    filt.feed("<\u00a6DSML\u00a6thinking")
+    for _ in range(2000):
+        filt.feed("a" * 100)
+    assert len(filt._buf) <= dsm._DSML_HOLD_MAX
+    assert isinstance(filt.flush(), str)
+
+
+def test_scan_xml_pairs_handles_many_distinct_unclosed_tags():
+    text = "".join(f"<a{index}>\u0416" for index in range(4000))
+    assert list(dsm._scan_xml_pairs(text)) == []
+
+
+def test_tail_reminder_without_tools_does_not_ask_for_a_call():
+    from danyapi.tools.prompt import NO_TOOL_TAIL_REMINDER, tool_tail_reminder
+
+    assert tool_tail_reminder([{"function": {"name": "f"}}], "none") == NO_TOOL_TAIL_REMINDER
+    assert "<tool_calls>" not in NO_TOOL_TAIL_REMINDER
+
+
+def test_parameter_schema_drops_property_descriptions_before_truncating():
+    from danyapi.tools.prompt import MAX_SCHEMA_FIELD, render_tool_schema
+
+    properties = {f"p{index}": {"type": "string", "description": "d" * 100} for index in range(40)}
+    tool = {"function": {"name": "f", "parameters": {"type": "object", "properties": properties}}}
+    rendered = render_tool_schema([tool])
+    line = next(line for line in rendered.splitlines() if "parameters:" in line)
+    assert "...[truncated]" not in line
+    assert len(line) - len("   parameters: ") <= MAX_SCHEMA_FIELD
+
+
+def test_tool_schema_map_rejects_mutation():
+    schemas = tool_schema_map([{"function": {"name": "f", "parameters": {"type": "object", "properties": {"a": {"type": "string"}}}}}])
+    try:
+        schemas["f"] = {}
+    except TypeError:
+        pass
+    else:
+        raise AssertionError("tool schema map must be read-only")
+    assert schemas["f"] == {"a": "string"}

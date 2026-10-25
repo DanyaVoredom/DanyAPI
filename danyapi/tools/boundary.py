@@ -217,7 +217,7 @@ def _literal_hold(text: str, start: int) -> int:
 
 def _json_hold(text: str, start: int) -> int:
     brace = text.rfind("{", start)
-    if brace == -1 or "}" in text[brace:]:
+    if brace == -1 or text.find("}", brace) != -1:
         return -1
     body = text[brace + 1 : brace + 24].lstrip()
     if not body:
@@ -233,9 +233,14 @@ def _json_hold(text: str, start: int) -> int:
     return -1
 
 
+_TAG_HOLD_MAX = 512
+
+
 def _tag_hold(text: str, start: int, names: tuple[str, ...]) -> int:
     lt = text.rfind("<", start)
     if lt == -1:
+        return -1
+    if len(text) - lt > _TAG_HOLD_MAX:
         return -1
     tail = text[lt:]
     if ">" in tail:
@@ -269,9 +274,14 @@ def _tag_hold(text: str, start: int, names: tuple[str, ...]) -> int:
 
 def _array_hold(text: str, start: int) -> int:
     bracket = text.rfind("[", start)
-    if bracket == -1 or "]" in text[bracket:]:
+    if bracket == -1 or text.find("]", bracket) != -1:
         return -1
-    if not text[bracket + 1 :].strip():
+    end = len(text)
+    if end > bracket + 1 and text[end - 1] not in " \t\r\n":
+        return -1
+    while end > bracket + 1 and text[end - 1] in " \t\r\n":
+        end -= 1
+    if end == bracket + 1:
         return bracket
     return -1
 
@@ -289,6 +299,9 @@ def _call_line_hold(text: str, start: int, names: tuple[str, ...]) -> int:
             return -1
     else:
         head = cut + 1
+    limit = max(len(name) for name in names) + 8
+    if len(text) - head > limit:
+        return -1
     line = text[head:].strip(" \t").casefold()
     if not line:
         return -1

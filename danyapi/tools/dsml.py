@@ -12,6 +12,7 @@ from .jsonfix import _extract_calls, _extract_json_object
 
 _DSML_RUN_MAX = 8
 MAX_BUFFER_CHARS = 64 * 1024
+_DSML_HOLD_MAX = MAX_BUFFER_CHARS * 2
 _DSML_OVERFLOW_HOLD = 256
 _DSML_PIPE = r"|\u00a6\u01c0\u01c1\u05c0\u2016\u2223\u2502\u2551\u2758\ufe31\uff5c"
 _DSML_CHAR = r"(?:[|]|[^\x00-\x7f])"
@@ -249,6 +250,12 @@ def _iter_dsml_lax_parameters(text: str) -> Iterator[tuple[int, int, str, str]]:
         yield head.start(), end, name.strip(), text[tag_end : spans[term][0]]
 
 
+@lru_cache(maxsize=8)
+def _xml_close_index_re(name_space: bool, tail_space: bool) -> re.Pattern[str]:
+    gap = r"[ \t\r\n]*"
+    return re.compile(rf"</{gap if name_space else ''}([^\s<>/]+){gap if tail_space else ''}>", re.IGNORECASE)
+
+
 def _scan_xml_pairs(
     text: str,
     name_filter: frozenset[str] | None = None,
@@ -259,7 +266,28 @@ def _scan_xml_pairs(
     length = len(text)
     last_lt = -1
     last_gt = -1
-    close_memo: dict[str, tuple[int, tuple[int, int] | None]] = {}
+    closes: dict[str, tuple[list[int], list[int]]] | None = None
+
+    def close_for(name: str, body_start: int) -> tuple[int, int] | None:
+        nonlocal closes
+        if closes is None:
+            closes = {}
+            for match in _xml_close_index_re(name_space, tail_space).finditer(text):
+                key = match.group(1).lower()
+                entry = closes.get(key)
+                if entry is None:
+                    closes[key] = ([match.start()], [match.end()])
+                else:
+                    entry[0].append(match.start())
+                    entry[1].append(match.end())
+        entry = closes.get(name.lower())
+        if entry is None:
+            return None
+        index = bisect_left(entry[0], body_start)
+        if index >= len(entry[0]):
+            return None
+        return entry[0][index], entry[1][index]
+
     while pos < length:
         open_match = _XML_OPEN_TAG_SCAN.search(text, pos)
         if open_match is None:
@@ -274,12 +302,7 @@ def _scan_xml_pairs(
             pos = open_match.end()
             continue
         body_start = open_match.end()
-        memo = close_memo.get(lowered)
-        if memo is not None and memo[0] <= body_start and (memo[1] is None or memo[1][0] >= body_start):
-            close = memo[1]
-        else:
-            close = _find_xml_close(text, name, body_start, name_space, tail_space)
-            close_memo[lowered] = (body_start, close)
+        close = close_for(name, body_start)
         if close is None:
             if name_filter is None:
                 pos = body_start
@@ -1066,8 +1089,13 @@ class DsmlFilter:
         buf = self._buf
         if self._hold_from >= 0:
             if buf.find("<", self._hold_from) == -1 and buf.find(">", self._hold_from) == -1:
-                self._hold_from = len(buf)
-                return ""
+                if len(buf) <= _DSML_HOLD_MAX:
+                    self._hold_from = len(buf)
+                    return ""
+                self._hold_from = -1
+                self._buf = ""
+                self._reset_scan()
+                return _strip_output(buf, drop_tail=False)
             self._hold_from = -1
         return self._flush_overflow()
 

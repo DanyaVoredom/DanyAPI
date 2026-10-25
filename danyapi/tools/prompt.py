@@ -63,6 +63,11 @@ TOOL_TAIL_REMINDER = (
     "If not, reply with your final answer."
 )
 
+NO_TOOL_TAIL_REMINDER = (
+    "No functions are available for this turn. Continue the conversation and provide the final answer based on the tool results. "
+    "Do not write a tool call block."
+)
+
 CHOICE_INSTRUCTIONS = {
     "required": "You MUST call one or more functions from the list above. Call no function that is not in the list.",
     "function": "You MUST call a function from the list above. Call no function that is not in the list.",
@@ -126,6 +131,44 @@ def _schema_field(value: Any, limit: int = MAX_SCHEMA_FIELD, escape_markup: bool
     if len(text) > limit:
         text = text[:limit] + " ...[truncated]"
     return text
+
+
+def _schema_json(value: Any) -> str | None:
+    try:
+        return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    except (TypeError, ValueError, RecursionError):
+        return None
+
+
+def _without_param_descriptions(params: Any) -> Any:
+    if not isinstance(params, dict):
+        return params
+    properties = params.get("properties")
+    if not isinstance(properties, dict):
+        return params
+    compact = dict(params)
+    compact["properties"] = {
+        name: {key: value for key, value in spec.items() if key != "description"} if isinstance(spec, dict) else spec
+        for name, spec in properties.items()
+    }
+    return compact
+
+
+def _params_field(params: Any) -> str:
+    parsed = params
+    if isinstance(params, str):
+        try:
+            parsed = json.loads(params)
+        except (TypeError, ValueError, RecursionError):
+            return _schema_field(params, escape_markup=True)
+    rendered = _schema_json(parsed)
+    if rendered is None:
+        return _schema_field(params, escape_markup=True)
+    if len(rendered) > MAX_SCHEMA_FIELD:
+        compact = _schema_json(_without_param_descriptions(parsed))
+        if compact is not None and len(compact) < len(rendered):
+            rendered = compact
+    return _schema_field(rendered, escape_markup=True)
 
 
 def _wrap_block(tag: str, text: str, attrs: str = "") -> str:
@@ -278,17 +321,7 @@ def render_tool_schema(tools: list[Any] | None, tool_choice: Any = None) -> str 
             lines.append(f"   description: {_schema_field(fn['description'], escape_markup=True)}")
         params = fn.get("parameters")
         if params is not None:
-            if isinstance(params, str):
-                try:
-                    params_json = json.dumps(json.loads(params), ensure_ascii=False, separators=(",", ":"))
-                except (TypeError, ValueError, RecursionError):
-                    params_json = _schema_field(params, escape_markup=True)
-            else:
-                try:
-                    params_json = json.dumps(params, ensure_ascii=False, separators=(",", ":"))
-                except (TypeError, ValueError, RecursionError):
-                    params_json = _schema_field(params, escape_markup=True)
-            lines.append(f"   parameters: {_schema_field(params_json, escape_markup=True)}")
+            lines.append(f"   parameters: {_params_field(params)}")
             argument_summary = _argument_summary(fn)
             if argument_summary:
                 lines.append(f"   arguments: {_schema_field(argument_summary, escape_markup=True)}")
@@ -477,7 +510,7 @@ def _render_history(messages: list[Any]) -> str:
 
 def tool_tail_reminder(tools: list[Any] | None, tool_choice: Any = None) -> str:
     if _choice_name(tool_choice) == "none":
-        return TOOL_TAIL_REMINDER
+        return NO_TOOL_TAIL_REMINDER
     functions = _tool_functions(tools)
     if not functions:
         return TOOL_TAIL_REMINDER

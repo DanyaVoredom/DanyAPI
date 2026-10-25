@@ -104,18 +104,31 @@ def _scope_signature(tool_schemas: dict[Any, Any]) -> tuple[tuple[Any, ...], tup
 
 
 _scope_cache: list[tuple[tuple[Any, ...], tuple[tuple[str, tuple[Any, ...]], ...]]] = []
+_scope_state: list[tuple[tuple[Any, ...], tuple[tuple[Any, ...], tuple[tuple[str, tuple[Any, ...]], ...]]]] = []
 _scope_cache_lock = threading.Lock()
 
 
 def _schema_scope(tool_schemas: dict[str, dict[str, Any]]) -> tuple[tuple[Any, ...], tuple[tuple[str, tuple[Any, ...]], ...]]:
+    scope = getattr(tool_schemas, "scope", None)
+    if scope is not None:
+        return scope
+    keys = tuple(tool_schemas)
+    with _scope_cache_lock:
+        stored = _scope_cache[0] if _scope_cache else None
+        state = _scope_state[0] if _scope_state else None
+        if stored is not None and state is not None and state[1] is stored and state[0] == keys:
+            return stored
     signature = _scope_signature(tool_schemas)
     with _scope_cache_lock:
-        if _scope_cache and _scope_cache[0] == signature:
-            return _scope_cache[0]
-        if not _scope_cache:
-            _scope_cache.append(signature)
-        else:
+        if _scope_cache:
             _scope_cache[0] = signature
+        else:
+            _scope_cache.append(signature)
+        entry = (keys, signature)
+        if _scope_state:
+            _scope_state[0] = entry
+        else:
+            _scope_state.append(entry)
     return signature
 
 
@@ -209,10 +222,56 @@ _SIG_DEPTH_MAX = 24
 
 
 class _ToolSchemaMap(dict):
-    __slots__ = ("closed", "nullable")
+    __slots__ = ("_frozen", "closed", "nullable", "scope")
 
     closed: frozenset[str]
     nullable: dict[str, frozenset[str]]
+    scope: tuple[tuple[Any, ...], tuple[tuple[str, tuple[Any, ...]], ...]]
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._frozen = False
+
+    def freeze(self) -> None:
+        self._frozen = True
+
+    def _read_only(self, *_args: Any, **_kwargs: Any) -> None:
+        raise TypeError("tool schema map is read-only")
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        if self._frozen:
+            self._read_only()
+        super().__setitem__(key, value)
+
+    def __delitem__(self, key: str) -> None:
+        if self._frozen:
+            self._read_only()
+        super().__delitem__(key)
+
+    def clear(self) -> None:
+        if self._frozen:
+            self._read_only()
+        super().clear()
+
+    def pop(self, *_args: Any, **_kwargs: Any) -> Any:
+        if self._frozen:
+            self._read_only()
+        return super().pop(*_args, **_kwargs)
+
+    def popitem(self) -> Any:
+        if self._frozen:
+            self._read_only()
+        return super().popitem()
+
+    def setdefault(self, *_args: Any, **_kwargs: Any) -> Any:
+        if self._frozen:
+            self._read_only()
+        return super().setdefault(*_args, **_kwargs)
+
+    def update(self, *_args: Any, **_kwargs: Any) -> None:
+        if self._frozen:
+            self._read_only()
+        super().update(*_args, **_kwargs)
 
 
 def _additional_allowed(value: Any) -> bool:
@@ -386,6 +445,14 @@ def tool_schema_map(tools: list[Any] | None) -> dict[str, dict[str, Any]]:
         result[name] = prop_types
     result.closed = frozenset(closed)
     result.nullable = nullable
+    result.scope = (
+        tuple(result),
+        tuple(
+            (name, tuple(spec["_aliases"])) if isinstance(spec.get("_aliases"), (list, tuple)) else (name, ())
+            for name, spec in result.items()
+        ),
+    )
+    result.freeze()
     with _tool_schema_map_cache_lock:
         cached = _tool_schema_map_cache.get(key)
         if cached is not None:
