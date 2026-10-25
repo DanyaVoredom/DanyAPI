@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import time
 
 import danyapi.tools.boundary as bnd
 import danyapi.tools.dsml as dsm
@@ -232,3 +233,17 @@ def test_tool_schema_map_rejects_mutation():
     else:
         raise AssertionError("tool schema map must be read-only")
     assert schemas["f"] == {"a": "string"}
+
+def test_unclosed_parameters_with_a_schema_stay_fast():
+    text = '<parameter name="a">' * 20000
+    started = time.process_time()
+    parsed = parse_tool_calls(text, {"f": {"a": "string"}})
+    assert time.process_time() - started < 2.0
+    assert parsed is not None
+
+
+def test_parameter_elements_are_removed_from_the_wrapper():
+    from danyapi.tools.callparse import _drop_parameter_elements
+
+    text = '<parameter name="a">1</parameter>hello<parameter name="b">2</parameter>'
+    assert _drop_parameter_elements(text) == " hello "

@@ -18,7 +18,6 @@ from .common import (
     _XML_NAME_ATTR_RE,
     _XML_NAME_ATTR_STRIP_RE,
     _XML_NESTED_RE,
-    _XML_PARAM_ELEMENT_RE,
     _XML_PARAM_RE,
     _XML_PARAM_TAG_RE,
     _XML_STRAY_TOOL_CLOSE_RE,
@@ -262,6 +261,33 @@ def _iter_schema_xml_pairs(tool_name: str, text: str) -> Iterator[tuple[int, int
         pos = close.end()
 
 
+def _drop_parameter_elements(text: str) -> str:
+    if "</" not in text:
+        return text
+    spans: list[tuple[int, int]] = []
+    stack: list[int] = []
+    for match in _XML_PARAM_TAG_RE.finditer(text):
+        if match.group(0).startswith("</"):
+            if stack:
+                spans.append((stack.pop(), match.end()))
+        else:
+            stack.append(match.start())
+    if not spans:
+        return text
+    spans.sort()
+    parts: list[str] = []
+    cursor = 0
+    for start, end in spans:
+        if end <= cursor:
+            continue
+        piece_start = max(start, cursor)
+        parts.append(text[cursor:piece_start])
+        parts.append(" ")
+        cursor = end
+    parts.append(text[cursor:])
+    return "".join(parts)
+
+
 def _parse_xml_tool_calls(text: str, tool_schemas: dict[str, dict[str, Any]] | None = None) -> tuple[list[ToolCall] | None, str]:
     calls: list[ToolCall] = []
     mask = bytearray(len(text))
@@ -478,7 +504,7 @@ def _parse_xml_tool_calls(text: str, tool_schemas: dict[str, dict[str, Any]] | N
     remainder = _blanked(text, mask)
     remainder = _XML_OPEN_TAG.sub(" ", remainder)
     remainder = _XML_CLOSE_TAG.sub(" ", remainder)
-    remainder = _XML_PARAM_ELEMENT_RE.sub(" ", remainder)
+    remainder = _drop_parameter_elements(remainder)
     remainder = _XML_PARAM_TAG_RE.sub(" ", remainder)
     wrapper = " ".join(remainder.split())
     return calls, wrapper
@@ -998,7 +1024,7 @@ def _strip_parameter_elements(text: str) -> str:
         end = match.end()
     if not end:
         return text
-    return _XML_PARAM_ELEMENT_RE.sub(" ", text[:end]) + text[end:]
+    return _drop_parameter_elements(text[:end]) + text[end:]
 
 
 def _parameter_tags_only(text: str) -> bool:
