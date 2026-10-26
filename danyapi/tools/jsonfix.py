@@ -119,7 +119,7 @@ def _normalize_single_quotes(text: str) -> str:
 _NUMBER_RE = re.compile(r"-?\d+(\.\d+)?([eE][+-]?\d+)?")
 _SEPARATED_NUMBER_RE = re.compile(r"-?\d[\d_]*(\.\d[\d_]*)?([eE][+-]?\d[\d_]*)?")
 _NON_FINITE_RE = re.compile(r"[+-]?(nan|inf(inity)?)", re.IGNORECASE)
-_BARE_LITERALS = frozenset({"true", "false", "null", "nan", "inf", "+nan", "-nan", "+inf", "-inf", "+infinity", "-infinity", "infinity"})
+_BARE_LITERALS = frozenset({"true", "false", "null"})
 _TRUE_LITERALS = frozenset({"true", "yes", "on", "1"})
 _FALSE_LITERALS = frozenset({"false", "no", "off", "0"})
 
@@ -141,6 +141,8 @@ def _canonical_number(token: str) -> str:
 
 def _is_bare_literal(token: str) -> bool:
     if token.lower() in _BARE_LITERALS:
+        return True
+    if _NON_FINITE_RE.fullmatch(token) is not None:
         return True
     if _NUMBER_RE.fullmatch(token) is not None:
         return True
@@ -310,22 +312,24 @@ def _json_loads(text: str) -> Any:
 
 
 def _duplicate_keys(text: str) -> list[str]:
-    found: list[str] = []
+    for candidate in _json_candidates(text.strip()):
+        found: list[str] = []
 
-    def hook(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-        result: dict[str, Any] = {}
-        for key, value in pairs:
-            if key in result:
-                found.append(key)
-            else:
-                result[key] = value
-        return result
+        def hook(pairs: list[tuple[str, Any]], found: list[str] = found) -> dict[str, Any]:
+            result: dict[str, Any] = {}
+            for key, value in pairs:
+                if key in result:
+                    found.append(key)
+                else:
+                    result[key] = value
+            return result
 
-    try:
-        json.loads(text, object_pairs_hook=hook)
-    except (json.JSONDecodeError, TypeError, ValueError, RecursionError):
-        return []
-    return found
+        try:
+            json.loads(candidate, object_pairs_hook=hook)
+        except (json.JSONDecodeError, TypeError, ValueError, RecursionError):
+            continue
+        return found
+    return []
 
 
 def _json_candidates(text: str) -> Iterator[str]:

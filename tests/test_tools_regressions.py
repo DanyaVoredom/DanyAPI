@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from danyapi.tools import clean_tool_arguments, fix_tool_calls, parse_tool_calls, tool_visible
+from danyapi.tools import clean_tool_arguments, fix_tool_calls, parse_tool_calls, parse_tool_calls_debug, tool_visible
 from danyapi.tools.common import ToolCall
 from danyapi.tools.names import _normalize_call_name, tool_schema_map
 
@@ -100,3 +100,33 @@ def test_name_normalization_survives_non_string_schema_keys():
     assert _normalize_call_name("o-k", schemas) == "ok"
     assert _normalize_call_name("zzz", schemas) == "ok"
     assert _normalize_call_name("missing", schemas) == "missing"
+
+
+def test_pipe_tool_marker_is_not_left_in_the_wrapper():
+    text = 'pre <|tool_call|>{"name": "get_weather", "arguments": {"city": "Moscow"}}<|/tool_call|>'
+    calls, wrapper = parse_tool_calls(text)
+    assert calls is not None
+    assert calls[0].name == "get_weather"
+    assert wrapper == "pre"
+
+
+def test_embedded_json_object_larger_than_the_walk_limit_is_parsed():
+    payload = "a" * 20000
+    text = '{"name": "get_weather", "arguments": {"city": "first"}} {"name": "get_weather", "arguments": {"city": "' + payload + '"}}'
+    calls, _wrapper = parse_tool_calls(text)
+    assert calls is not None
+    assert [json.loads(call.arguments)["city"] for call in calls] == ["first", payload]
+
+
+def test_debug_report_flags_duplicate_json_keys():
+    text = '{"name": "get_weather", "name": "get_weather", "arguments": {"city": "Moscow"}}'
+    report = parse_tool_calls_debug(text)
+    assert report["parsed"] is True
+    assert "duplicate json key: name" in report["warnings"]
+
+
+def test_debug_report_finds_duplicate_keys_in_lenient_json():
+    text = "{'name': 'get_weather', 'name': 'get_weather', 'arguments': {'city': 'Moscow'}}"
+    report = parse_tool_calls_debug(text)
+    assert report["parsed"] is True
+    assert "duplicate json key: name" in report["warnings"]

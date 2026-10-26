@@ -104,7 +104,7 @@ def _scope_signature(tool_schemas: dict[Any, Any]) -> tuple[tuple[Any, ...], tup
 
 
 _scope_cache: list[tuple[tuple[Any, ...], tuple[tuple[str, tuple[Any, ...]], ...]]] = []
-_scope_state: list[tuple[tuple[Any, ...], tuple[tuple[Any, ...], tuple[tuple[str, tuple[Any, ...]], ...]]]] = []
+_scope_state: list[tuple[str, ...]] = []
 _scope_cache_lock = threading.Lock()
 
 
@@ -115,8 +115,8 @@ def _schema_scope(tool_schemas: dict[str, dict[str, Any]]) -> tuple[tuple[Any, .
     keys = tuple(tool_schemas)
     with _scope_cache_lock:
         stored = _scope_cache[0] if _scope_cache else None
-        state = _scope_state[0] if _scope_state else None
-        if stored is not None and state is not None and state[1] is stored and state[0] == keys:
+        cached_keys = _scope_state[0] if _scope_state else None
+        if stored is not None and cached_keys == keys:
             return stored
     signature = _scope_signature(tool_schemas)
     with _scope_cache_lock:
@@ -124,11 +124,10 @@ def _schema_scope(tool_schemas: dict[str, dict[str, Any]]) -> tuple[tuple[Any, .
             _scope_cache[0] = signature
         else:
             _scope_cache.append(signature)
-        entry = (keys, signature)
         if _scope_state:
-            _scope_state[0] = entry
+            _scope_state[0] = keys
         else:
-            _scope_state.append(entry)
+            _scope_state.append(keys)
     return signature
 
 

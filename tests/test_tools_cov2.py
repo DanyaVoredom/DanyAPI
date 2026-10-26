@@ -1754,7 +1754,7 @@ def test_init_module_is_importable_and_callable():
     assert jf._NUMBER_RE.pattern == r"-?\d+(\.\d+)?([eE][+-]?\d+)?"
     assert jf._SEPARATED_NUMBER_RE.pattern == r"-?\d[\d_]*(\.\d[\d_]*)?([eE][+-]?\d[\d_]*)?"
     assert jf._NON_FINITE_RE.pattern == r"[+-]?(nan|inf(inity)?)"
-    assert jf._BARE_LITERALS == frozenset({"true", "false", "null", "nan", "inf", "+nan", "-nan", "+inf", "-inf", "+infinity", "-infinity", "infinity"})
+    assert jf._BARE_LITERALS == frozenset({"true", "false", "null"})
     assert jf._MAX_JSON_CANDIDATES if hasattr(jf, "_MAX_JSON_CANDIDATES") else True
     assert nms._FUZZY_NAME_CUTOFF == 0.8
     assert nms._FUZZY_PARAM_CUTOFF == 0.85

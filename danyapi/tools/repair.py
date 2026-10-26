@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 
-from .common import ToolCall
+from .common import ToolCall, _dedupe_calls
 
 _LT = "<"
 _GT = ">"
@@ -88,18 +88,8 @@ def repair_tool_text(text: str) -> str:
 
 
 def clean_calls(calls: list[ToolCall]) -> list[ToolCall]:
-    seen: set[tuple[str, str]] = set()
-    unique: list[ToolCall] = []
-    for call in calls:
-        name = call.name.strip()
-        if not name:
-            continue
-        key = (name, call.arguments)
-        if key in seen:
-            continue
-        seen.add(key)
-        unique.append(call if call.name == name else ToolCall(call.id, name, call.arguments))
-    return unique
+    normalized = [call if call.name == call.name.strip() else ToolCall(call.id, call.name.strip(), call.arguments) for call in calls if call.name.strip()]
+    return _dedupe_calls(normalized)[0]
 
 
 def repair_tool_calls(

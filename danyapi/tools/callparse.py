@@ -24,6 +24,7 @@ from .common import (
     _XML_TOOL_SELFCLOSE_RE,
     _XML_WRAPPER_CLOSE_RE,
     ToolCall,
+    _dedupe_calls,
     _iter_tool_call_blocks,
     _unwrap_self_named,
     dumps_arguments,
@@ -58,6 +59,7 @@ from .dsml import (
 )
 from .jsonfix import (
     _coerce_scalar,
+    _duplicate_keys,
     _extract_calls,
     _extract_json_object,
     _extract_one_call,
@@ -551,6 +553,47 @@ _JSON_KEY_START = frozenset("_-.'" + "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOP
 
 
 _MAX_JSON_WALK = 16 * 1024
+_PIPE_TOOL_MARKER_RE = re.compile(r"<\|\s*/?\s*(?:tool_calls?|function_calls?)\s*\|>", re.IGNORECASE)
+
+
+def _clean_wrapper(text: str) -> str:
+    return " ".join(_PIPE_TOOL_MARKER_RE.sub(" ", text).split())
+
+
+def _note_duplicate_keys(report: dict[str, Any] | None, text: str, start: int, end: int) -> None:
+    if report is None:
+        return
+    warnings = report.setdefault("warnings", [])
+    for key in _duplicate_keys(text[start : end + 1]):
+        warning = f"duplicate json key: {key}"
+        if warning not in warnings:
+            warnings.append(warning)
+
+
+def _balanced_object_end(text: str, start: int, limit: int) -> tuple[int, bool]:
+    depth = 0
+    in_string = False
+    escaped = False
+    end = start
+    while end < limit:
+        ch = text[end]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+        elif ch == '"':
+            in_string = True
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return end, True
+        end += 1
+    return end, False
 
 
 def _iter_json_objects(text: str) -> Iterator[tuple[dict, int, int]]:
@@ -558,6 +601,7 @@ def _iter_json_objects(text: str) -> Iterator[tuple[dict, int, int]]:
     length = len(text)
     scanned = 0
     attempts = 0
+    deep_budget = _MAX_JSON_SCAN * 4
     while scanned < _MAX_JSON_SCAN and attempts < _MAX_JSON_CANDIDATES:
         start = text.find("{", i)
         if start == -1:
@@ -570,31 +614,13 @@ def _iter_json_objects(text: str) -> Iterator[tuple[dict, int, int]]:
             attempts += 1
             i = start + 1
             continue
-        depth = 0
-        in_string = False
-        escaped = False
-        end = start
-        limit = min(length, start + _MAX_JSON_WALK)
-        closed = False
-        while end < limit:
-            ch = text[end]
-            if in_string:
-                if escaped:
-                    escaped = False
-                elif ch == "\\":
-                    escaped = True
-                elif ch == '"':
-                    in_string = False
-            elif ch == '"':
-                in_string = True
-            elif ch == "{":
-                depth += 1
-            elif ch == "}":
-                depth -= 1
-                if depth == 0:
-                    closed = True
-                    break
-            end += 1
+        end, closed = _balanced_object_end(text, start, min(length, start + _MAX_JSON_WALK))
+        if not closed and deep_budget > 0 and length > start + _MAX_JSON_WALK:
+            deep_limit = min(length, start + _MAX_JSON_SCAN, start + _MAX_JSON_WALK + deep_budget)
+            deep_budget -= deep_limit - (start + _MAX_JSON_WALK)
+            end, closed = _balanced_object_end(text, start, deep_limit)
+            if not closed:
+                end = start + _MAX_JSON_WALK
         scanned += end - start + 1
         attempts += 1
         if not closed:
@@ -1237,20 +1263,6 @@ def _clip_at_call_boundary(text: str, limit: int = _MAX_PARSE_TEXT) -> str | Non
     return window[:best]
 
 
-def _dedupe_calls(calls: list[ToolCall]) -> tuple[list[ToolCall], list[ToolCall]]:
-    seen: set[tuple[str, str]] = set()
-    unique: list[ToolCall] = []
-    dropped: list[ToolCall] = []
-    for call in calls:
-        key = (call.name, call.arguments)
-        if key in seen:
-            dropped.append(call)
-            continue
-        seen.add(key)
-        unique.append(call)
-    return unique, dropped
-
-
 def _known_name_resolver(tool_schemas: dict[str, dict[str, Any]], name: str) -> bool:
     return _schema_for_name(tool_schemas, _normalize_call_name(name, tool_schemas)) is not None
 
@@ -1310,7 +1322,8 @@ def _parse_tool_calls_impl(
                 wrapper_parts.append(inner.strip())
             if report is not None:
                 report["strategies"].append("json_wrapped")
-            return merged_calls, " ".join(wrapper_parts).strip()
+            _note_duplicate_keys(report, stripped, start, end)
+            return merged_calls, _clean_wrapper(" ".join(wrapper_parts))
     array_calls = _parse_bare_array_calls(stripped)
     if array_calls:
         if report is not None:
@@ -1353,11 +1366,12 @@ def _parse_tool_calls_impl(
         if found:
             calls.extend(found)
             removed[start : end + 1] = b"\x01" * (end - start + 1)
+            _note_duplicate_keys(report, stripped, start, end)
     if calls:
         wrapper = _blanked(stripped, removed)
         if report is not None:
             report["strategies"].append("json_in_prose")
-        return calls, " ".join(wrapper.split())
+        return calls, _clean_wrapper(wrapper)
     return None
 
 
