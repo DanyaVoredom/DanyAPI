@@ -383,7 +383,7 @@ def _tool_calls(msg: Any) -> list:
 
 
 def _escape_markup(text: str) -> str:
-    return text.replace("<", "&lt;").replace(">", "&gt;")
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
 MAX_FINGERPRINT_CHARS = 256

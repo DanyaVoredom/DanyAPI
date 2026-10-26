@@ -326,7 +326,7 @@ def _parse_xml_tool_calls(text: str, tool_schemas: dict[str, dict[str, Any]] | N
         calls.append(ToolCall.create(tool_name, arguments))
         blank(start, end)
         consumed.add(start, end)
-    for match in _XML_TOOL_SELFCLOSE_RE.finditer(text):
+    for match in list(_XML_TOOL_SELFCLOSE_RE.finditer(text)):
         start, end = match.span()
         if consumed.contains(start, end):
             continue
@@ -472,7 +472,7 @@ def _parse_xml_tool_calls(text: str, tool_schemas: dict[str, dict[str, Any]] | N
     for start, end, raw_name, attrs, body in _scan_xml_pairs(text):
         if _bare_eligible(raw_name.strip().lower()) and not consumed.contains(start, end):
             bare_candidates.append((start, end, False, raw_name, attrs, body))
-    for m in _XML_SELFCLOSE.finditer(text):
+    for m in list(_XML_SELFCLOSE.finditer(text)):
         if _bare_eligible(m.group(1).strip().lower()) and not consumed.contains(m.start(), m.end()):
             bare_candidates.append((m.start(), m.end(), True, m.group(1), m.group(2), ""))
     bare_candidates.sort(key=lambda item: (item[0], -item[1]))
@@ -1394,7 +1394,7 @@ def parse_tool_calls(
         elif isinstance(tool_schemas, dict) and tool_schemas:
             normalized = fix_tool_calls(normalized, tool_schemas, tool_details, "auto")
         normalized = _dedupe_calls(normalized)[0]
-    except Exception:
+    except (ValueError, TypeError, KeyError, IndexError, AttributeError, RecursionError):
         logger.debug("tool call parsing failed", exc_info=True)
         return None
     return normalized, wrapper

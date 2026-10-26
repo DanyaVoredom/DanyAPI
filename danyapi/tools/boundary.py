@@ -333,17 +333,17 @@ def _boundary_hold(text: str, start: int, names: tuple[str, ...]) -> int:
 def _boundary_may_start(text: str, start: int, names: tuple[str, ...]) -> bool:
     if _BOUNDARY_SCAN_RE.search(text, start) is not None:
         return True
-    if start > 0 and text[start - 1] != "\n":
-        head_start = text.rfind("\n", 0, start) + 1
-        if text[head_start:start].strip(" \t"):
-            return False
     head = text[start : start + 24].lstrip(" \t")
     if not head:
         return bool(text[start : start + 1])
     first = head[0].lower()
-    return first == "t" or any(name.startswith(first) for name in names)
-
-
+    if first == "t" or any(name.startswith(first) for name in names):
+        return True
+    if start > 0 and text[start - 1] != "\n":
+        head_start = text.rfind("\n", 0, start) + 1
+        if text[head_start:start].strip(" \t"):
+            return False
+    return False
 def tool_call_boundary(
     text: str,
     start: int = 0,

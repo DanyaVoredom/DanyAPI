@@ -92,6 +92,7 @@ from .common import (
     dumps_arguments,
 )
 from .dsml import (
+    MAX_BUFFER_CHARS,
     _DSML_BLOCK,
     _DSML_CHAIN_MAX,
     _DSML_CHAR,
@@ -271,6 +272,7 @@ from .repair import (
 )
 
 __all__ = [
+    "MAX_BUFFER_CHARS",
     "CHOICE_INSTRUCTIONS",
     "JSON_MODE_INSTRUCTION",
     "TOOL_CALL_INSTRUCTION",

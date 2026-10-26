@@ -116,7 +116,7 @@ def _schema_scope(tool_schemas: dict[str, dict[str, Any]]) -> tuple[tuple[Any, .
     with _scope_cache_lock:
         stored = _scope_cache[0] if _scope_cache else None
         cached_keys = _scope_state[0] if _scope_state else None
-        if stored is not None and cached_keys == keys:
+        if stored is not None and cached_keys == keys and stored == _scope_signature(tool_schemas):
             return stored
     signature = _scope_signature(tool_schemas)
     with _scope_cache_lock:
