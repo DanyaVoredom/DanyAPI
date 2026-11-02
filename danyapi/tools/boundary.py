@@ -331,7 +331,8 @@ def _boundary_hold(text: str, start: int, names: tuple[str, ...]) -> int:
 
 
 def _boundary_may_start(text: str, start: int, names: tuple[str, ...]) -> bool:
-    if _BOUNDARY_SCAN_RE.search(text, start) is not None:
+    tail = text[start:]
+    if "{" in tail or "[" in tail or "<" in tail or "\n" in tail:
         return True
     head = text[start : start + 24].lstrip(" \t")
     if not head:

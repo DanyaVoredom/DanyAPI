@@ -546,7 +546,7 @@ _TRUNCATE_TAGS = (
     "</call>",
     "</parameter>",
 )
-_TRUNCATE_TAG_RE = re.compile("|".join(re.escape(tag) for tag in _TRUNCATE_TAGS), re.IGNORECASE)
+_TRUNCATE_TAG_RE = re.compile("|".join(re.escape(tag) for tag in sorted(set(_TRUNCATE_TAGS), key=len, reverse=True)), re.IGNORECASE)
 _MAX_JSON_SCAN = _MAX_PARSE_TEXT
 _MAX_JSON_CANDIDATES = 100_000
 _JSON_KEY_START = frozenset("_-.'" + "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")

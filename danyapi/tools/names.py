@@ -221,10 +221,16 @@ _SIG_DEPTH_MAX = 24
 
 
 class _ToolSchemaMap(dict):
-    __slots__ = ("_frozen", "closed", "nullable", "scope")
+    __slots__ = ("_frozen", "bounds", "closed", "defaults", "enums", "nullable", "open", "param_aliases", "required", "scope")
 
     closed: frozenset[str]
     nullable: dict[str, frozenset[str]]
+    required: dict[str, tuple[str, ...]]
+    enums: dict[str, dict[str, list[Any]]]
+    defaults: dict[str, dict[str, Any]]
+    bounds: dict[str, dict[str, dict[str, Any]]]
+    param_aliases: dict[str, dict[str, list[str]]]
+    open: dict[str, bool]
     scope: tuple[tuple[Any, ...], tuple[tuple[str, tuple[Any, ...]], ...]]
 
     def __init__(self) -> None:
@@ -408,8 +414,15 @@ def tool_schema_map(tools: list[Any] | None) -> dict[str, dict[str, Any]]:
     if cached is not None:
         return cached
     result: _ToolSchemaMap = _ToolSchemaMap()
+    details = tool_schema_detail(tools)
     closed: set[str] = set()
     nullable: dict[str, frozenset[str]] = {}
+    required: dict[str, tuple[str, ...]] = {}
+    enums: dict[str, dict[str, list[Any]]] = {}
+    defaults: dict[str, dict[str, Any]] = {}
+    bounds: dict[str, dict[str, dict[str, Any]]] = {}
+    param_aliases: dict[str, dict[str, list[str]]] = {}
+    opened_map: dict[str, bool] = {}
     for tool in tools:
         if not isinstance(tool, dict):
             continue
@@ -420,30 +433,44 @@ def tool_schema_map(tools: list[Any] | None) -> dict[str, dict[str, Any]]:
         if not isinstance(name, str) or not name.strip():
             continue
         name = name.strip()
-        params = _schema_params(fn)
+        detail = details.get(name)
+        if detail is None:
+            continue
         prop_types: dict[str, Any] = {}
-        nullable_props: set[str] = set()
+        params = _schema_params(fn)
         properties = params.get("properties") if isinstance(params, dict) else None
         if isinstance(properties, dict):
             for prop, spec in properties.items():
                 if not isinstance(prop, str) or not isinstance(spec, dict):
                     continue
-                prop_types[prop] = _resolved_prop_type(spec)
-                if _prop_nullable(spec):
-                    nullable_props.add(prop)
-        aliases = fn.get("aliases")
-        if isinstance(aliases, (list, tuple)):
-            cleaned = [a for a in aliases if isinstance(a, str) and a.strip()]
-            if cleaned:
-                prop_types["_aliases"] = cleaned
+                prop_types[prop] = detail["types"].get(prop, _resolved_prop_type(spec))
+        if detail["name_aliases"]:
+            prop_types["_aliases"] = list(detail["name_aliases"])
         enumerable, opened = _schema_shape(fn)
         if enumerable and not opened:
             closed.add(name)
-        if nullable_props:
-            nullable[name] = frozenset(nullable_props)
+        opened_map[name] = opened
+        if detail["nullable"]:
+            nullable[name] = frozenset(detail["nullable"])
+        if detail["required"]:
+            required[name] = tuple(detail["required"])
+        if detail["enums"]:
+            enums[name] = detail["enums"]
+        if detail["defaults"]:
+            defaults[name] = detail["defaults"]
+        if detail["bounds"]:
+            bounds[name] = detail["bounds"]
+        if detail["param_aliases"]:
+            param_aliases[name] = detail["param_aliases"]
         result[name] = prop_types
     result.closed = frozenset(closed)
     result.nullable = nullable
+    result.required = required
+    result.enums = enums
+    result.defaults = defaults
+    result.bounds = bounds
+    result.param_aliases = param_aliases
+    result.open = opened_map
     result.scope = (
         tuple(result),
         tuple((name, tuple(spec["_aliases"])) if isinstance(spec.get("_aliases"), (list, tuple)) else (name, ()) for name, spec in result.items()),
@@ -803,6 +830,15 @@ def fix_tool_calls(
                 result.append(call)
                 continue
             spec = {"types": {key: value for key, value in (resolved or {}).items() if key != "_aliases"}}
+            canonical = _canonical_schema_name(call.name, schemas) if schemas else call.name
+            for attr in ("required", "enums", "defaults", "bounds", "param_aliases"):
+                data = getattr(schemas, attr, None)
+                if isinstance(data, dict) and canonical in data:
+                    value = data[canonical]
+                    spec[attr] = list(value) if attr == "required" else value
+            open_map = getattr(schemas, "open", None)
+            if isinstance(open_map, dict) and canonical in open_map:
+                spec["open"] = open_map[canonical]
             schema_known = resolved is not None
         drop_call = drop_unknown and schema_known and (mode == "full" or _schema_closed(schemas, call.name, spec, details_spec))
         nullable_props = _nullable_names(schemas, call.name, details_spec) if mode == "auto" else frozenset()

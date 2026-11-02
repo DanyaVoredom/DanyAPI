@@ -102,6 +102,12 @@ def _normalize_single_quotes(text: str) -> str:
                 in_single = False
             elif ch == '"':
                 out.append('\\"')
+            elif ch == "\n":
+                out.append("\\n")
+            elif ch == "\r":
+                out.append("\\r")
+            elif ch == "\t":
+                out.append("\\t")
             else:
                 out.append(ch)
             continue
@@ -170,7 +176,7 @@ def _url_like_after(text: str, i: int) -> bool:
                     return False
                 break
         else:
-            return True
+            return rest[:1].isdigit() or rest[:1] == "/"
         return False
     return False
 
