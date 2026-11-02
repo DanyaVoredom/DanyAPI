@@ -575,12 +575,13 @@ def _strip_markers(
         updated = _drop_spans(result, _hidden_spans(result)) if drop_hidden_spans else result
         updated = _DSML_BLOCK.sub(" ", updated)
         updated = _DSML_WRAP.sub(" ", updated)
-        for pattern, guard, close_pattern in zip(_DSML_HIDDEN_PATS, _DSML_HIDDEN_GUARDS, _DSML_HIDDEN_CLOSE_PATS, strict=True):
-            if guard.search(updated) is not None:
-                updated = _drop_regex_spans(updated, pattern, close_pattern)
-        for pattern, guard, close_pattern in zip(_DSML_HIDDEN_NAKED_PATS, _DSML_HIDDEN_NAKED_GUARDS, _DSML_HIDDEN_NAKED_CLOSE_PATS, strict=True):
-            if guard.search(updated) is not None:
-                updated = _drop_regex_spans(updated, pattern, close_pattern)
+        if "<" in updated:
+            for pattern, guard, close_pattern in zip(_DSML_HIDDEN_PATS, _DSML_HIDDEN_GUARDS, _DSML_HIDDEN_CLOSE_PATS, strict=True):
+                if guard.search(updated) is not None:
+                    updated = _drop_regex_spans(updated, pattern, close_pattern)
+            for pattern, guard, close_pattern in zip(_DSML_HIDDEN_NAKED_PATS, _DSML_HIDDEN_NAKED_GUARDS, _DSML_HIDDEN_NAKED_CLOSE_PATS, strict=True):
+                if guard.search(updated) is not None:
+                    updated = _drop_regex_spans(updated, pattern, close_pattern)
         if updated == result:
             break
         result = updated

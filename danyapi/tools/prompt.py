@@ -6,6 +6,7 @@ import re
 import threading
 from typing import Any
 
+from . import trace
 from .common import _json_safe, _tool_function, dumps_arguments
 from .dsml import _strip_dsml
 from .names import _resolved_prop_type, _value_signature
@@ -662,6 +663,7 @@ def build_prompt(
     has_session: bool = False,
     response_format: Any = None,
 ) -> tuple[str, bool]:
+    trace.capture_tool_results(messages)
     schema = render_tool_schema(tools, tool_choice)
     tools_present = schema is not None
     tools_allowed = _choice_name(tool_choice) != "none"

@@ -8,6 +8,7 @@ from collections.abc import Iterator
 from functools import lru_cache, partial
 from typing import Any
 
+from . import trace
 from .common import (
     _ARGS_ALIASES,
     _JSON_TYPE_ATTRS,
@@ -1397,6 +1398,7 @@ def parse_tool_calls(
     except Exception:
         logger.debug("tool call parsing failed", exc_info=True)
         return None
+    trace.capture_parse("toolparse", text, (normalized, wrapper), tool_schemas)
     return normalized, wrapper
 
 
