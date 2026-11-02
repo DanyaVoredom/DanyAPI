@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from . import trace as trace
 from .boundary import (
     _BOUNDARY_CACHE_MAX,
     _BOUNDARY_CACHE_PREFIX,

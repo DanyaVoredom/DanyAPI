@@ -67,6 +67,10 @@ _NON_CREDENTIAL_ENV_NAMES = frozenset(
         "MCP_SERVERS",
         "DANYAPI_MCP_SEARCH_ENABLED",
         "DANYAPI_MCP_ITERATIONS",
+        "TOOL_CAPTURE_ON",
+        "DANYAPI_TOOL_TRACE",
+        "DANYAPI_TOOL_TRACE_DIR",
+        "DANYAPI_TOOL_TRACE_FILE",
     }
 )
 
@@ -248,6 +252,10 @@ class Settings:
         self.mcp_servers = self._mcp_servers()
         self.mcp_search_enabled = _env_on("DANYAPI_MCP_SEARCH_ENABLED", "")
         self.mcp_iterations = _env_int("DANYAPI_MCP_ITERATIONS", 8, MIN_MCP_ITERATIONS, MAX_MCP_ITERATIONS)
+        self.capture_enabled = _env_on("TOOL_CAPTURE_ON", "")
+        self.tool_trace = _env_str("DANYAPI_TOOL_TRACE")
+        self.tool_trace_dir = _env_str("DANYAPI_TOOL_TRACE_DIR")
+        self.tool_trace_file = _env_str("DANYAPI_TOOL_TRACE_FILE")
 
     @staticmethod
     def _disabled_providers() -> frozenset[str]:

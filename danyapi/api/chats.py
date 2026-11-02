@@ -466,6 +466,7 @@ async def _acquire_and_build(
     *,
     tools: Any,
     tool_choice: Any,
+    provider: str = "client",
 ) -> tuple[Any, str | None, tuple[str, ...], str, bool, Any]:
     scope = _request_scope(req)
     context_seq = toolemu.context_sequence(req.messages, user=scope) if scope else ()
@@ -480,6 +481,7 @@ async def _acquire_and_build(
         account, existing_sid = await _acquire_account(pool, cached_sid)
     has_session = _can_reuse_session(account, existing_sid, **(reuse_kwargs or {}))
     cached_session = account.sessions.get(existing_sid) if has_session else None
+    toolemu.trace.bind_session(existing_sid or req.session_id or "")
     try:
         prompt, tool_mode = toolemu.build_prompt(
             req.messages,
@@ -487,6 +489,7 @@ async def _acquire_and_build(
             tool_choice,
             has_session,
             getattr(req, "response_format", None),
+            provider,
         )
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
@@ -529,6 +532,7 @@ async def _chat_completions_deepseek(req: ChatCompletionRequest, pool: AccountPo
         req,
         tools=tools,
         tool_choice=tool_choice,
+        provider="deepseek",
     )
 
     attachments = _collect_attachments(req)
@@ -591,6 +595,7 @@ async def _chat_completions_qwen(req: ChatCompletionRequest, pool: AccountPool |
         {"model": req.model},
         tools=tools,
         tool_choice=tool_choice,
+        provider="qwen",
     )
 
     attachments = _collect_attachments(req, allow_remote=True)

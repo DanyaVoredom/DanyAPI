@@ -109,6 +109,10 @@ Server:
 | `DANYAPI_ACQUIRE_TIMEOUT` | empty | Seconds to wait for a free account, empty means wait forever |
 | `DANYAPI_CORS_ORIGINS` | empty | Comma-separated extra browser origins allowed to call the API |
 | `DANYAPI_AUTO_UPDATE` | `1` | `docs/start.py` updates to the latest published release before starting, and skips the update when none is published or the working tree is dirty |
+| `TOOL_CAPTURE_ON` | empty | `1` turns on the tool call trace, which records the raw model reply, the parsed calls, the rendered prompt and the tool outputs that come back in later requests. Off by default |
+| `DANYAPI_TOOL_TRACE` | empty | Trace sink once `TOOL_CAPTURE_ON=1`: empty or `1` writes files, `0` disables again, `stderr` mirrors records to stderr |
+| `DANYAPI_TOOL_TRACE_DIR` | temp `danyapi-tool-trace` | Directory for the daily `tool-trace-YYYYMMDD.jsonl` and `.log` files, rotated at 8 MB with 3 backups and pruned after 7 days |
+| `DANYAPI_TOOL_TRACE_FILE` | empty | Explicit base file name, `.jsonl` and `.log` are appended to it instead of the daily names |
 
 Sessions and cache:
 

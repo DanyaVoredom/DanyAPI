@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import argparse
+import contextvars
+import hashlib
 import json
+import logging
 import os
 import re
 import sys
@@ -14,16 +18,21 @@ from typing import Any
 TRACE_ENV = "DANYAPI_TOOL_TRACE"
 TRACE_DIR_ENV = "DANYAPI_TOOL_TRACE_DIR"
 TRACE_FILE_ENV = "DANYAPI_TOOL_TRACE_FILE"
+CAPTURE_ENV = "TOOL_CAPTURE_ON"
 
 MAX_LINES = 10
 MAX_BYTES = 2048
 MAX_FILE_BYTES = 8 * 1024 * 1024
 MAX_BACKUPS = 3
+MAX_EVENT_BYTES = 64 * 1024
 REGISTRY_MAX = 1024
+RESULT_CACHE_MAX = 4096
+RETENTION_DAYS = 7
 
 _OFF_MODES = frozenset({"", "0", "off", "false", "no", "none", "disabled"})
 _ON_MODES = frozenset({"1", "on", "true", "yes", "file", "jsonl"})
 _STDERR_MODES = frozenset({"stderr", "console", "-"})
+_TRUE_MODES = frozenset({"1", "on", "true", "yes", "file", "jsonl", "stderr", "console", "-"})
 
 _BEARER_RE = re.compile(r"(?i)\b(bearer\s+)[A-Za-z0-9._~+/=-]{8,}")
 _SK_RE = re.compile(r"\bsk-[A-Za-z0-9_-]{6,}")
@@ -34,19 +43,35 @@ _KV_RE = re.compile(
 _B64_RE = re.compile(r"[A-Za-z0-9+/]{200,}={0,2}")
 _DATA_URI_RE = re.compile(r"data:[a-zA-Z0-9.+-]+/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+")
 
+logger = logging.getLogger(__name__)
+
 _state_lock = threading.Lock()
+_write_lock = threading.Lock()
 _registry: OrderedDict[str, dict[str, Any]] = OrderedDict()
+_results: OrderedDict[tuple[str, str, str], None] = OrderedDict()
+_cleaned: list[bool] = []
+_session: contextvars.ContextVar[str] = contextvars.ContextVar("danyapi_tool_trace_session", default="")
+
+
+def bind_session(value: str | None) -> None:
+    _session.set(value or "")
+
+
+def capture_enabled() -> bool:
+    return os.environ.get(CAPTURE_ENV, "").strip().lower() in _TRUE_MODES
 
 
 def trace_mode() -> str | None:
-    raw = os.environ.get(TRACE_ENV, "").strip()
-    if not raw:
+    if not capture_enabled():
         return None
-    low = raw.lower()
-    if low in _OFF_MODES:
+    raw = os.environ.get(TRACE_ENV, "").strip().lower()
+    if not raw or raw in _ON_MODES:
+        return "file"
+    if raw in _OFF_MODES:
         return None
-    if low in _STDERR_MODES:
+    if raw in _STDERR_MODES:
         return "stderr"
+    _warn_once(f"unknown {TRACE_ENV}={raw!r}, writing to files")
     return "file"
 
 
@@ -75,6 +100,16 @@ def target_paths() -> tuple[Path, Path]:
     stamp = time.strftime("%Y%m%d")
     base = trace_dir()
     return base / f"tool-trace-{stamp}.jsonl", base / f"tool-trace-{stamp}.log"
+
+
+_warned: set[str] = set()
+
+
+def _warn_once(message: str) -> None:
+    if message in _warned:
+        return
+    _warned.add(message)
+    logger.warning("%s", message)
 
 
 def mask_secrets(text: str) -> str:
@@ -113,7 +148,9 @@ def truncate_preview(value: Any, max_lines: int = MAX_LINES, max_bytes: int = MA
 
 
 def _now() -> str:
-    return time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime()) + f".{int(time.time() * 1000) % 1000:03d}"
+    stamp = time.time()
+    seconds = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(stamp))
+    return f"{seconds}.{int(stamp * 1000) % 1000:03d}"
 
 
 def _rotate(path: Path) -> None:
@@ -130,14 +167,31 @@ def _rotate(path: Path) -> None:
     os.replace(path, path.with_name(f"{path.name}.1"))
 
 
-def _append(path: Path, payload: str) -> None:
+def _write(path: Path, payload: str) -> None:
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        _rotate(path)
         with path.open("a", encoding="utf-8") as handle:
             handle.write(payload)
     except OSError:
         return
+
+
+def _cleanup(base: Path) -> None:
+    if _cleaned:
+        return
+    _cleaned.append(True)
+    cutoff = time.time() - RETENTION_DAYS * 86400
+    try:
+        entries = list(base.iterdir())
+    except OSError:
+        return
+    for entry in entries:
+        if not entry.name.startswith("tool-trace-"):
+            continue
+        try:
+            if entry.stat().st_mtime < cutoff:
+                entry.unlink()
+        except OSError:
+            continue
 
 
 def _emit(event: str, stage: str, provider: str, data: dict[str, Any], mode: str | None = None) -> None:
@@ -150,29 +204,50 @@ def _emit(event: str, stage: str, provider: str, data: dict[str, Any], mode: str
         "stage": stage,
         "provider": provider,
         "pid": os.getpid(),
+        "session": _session.get(),
         "data": data,
     }
     try:
         line = json.dumps(record, ensure_ascii=False, default=str)
     except (TypeError, ValueError, RecursionError):
         line = json.dumps({"ts": record["ts"], "event": event, "stage": stage, "provider": provider, "data": {"error": "unserializable"}})
+    if len(line) > MAX_EVENT_BYTES:
+        line = json.dumps(
+            {
+                "ts": record["ts"],
+                "event": event,
+                "stage": stage,
+                "provider": provider,
+                "pid": record["pid"],
+                "data": {"error": "event too large", "bytes": len(line)},
+            }
+        )
     if mode == "stderr":
-        try:
-            sys.stderr.write(line + "\n")
-        except (OSError, ValueError):
-            return
+        with _write_lock:
+            try:
+                sys.stderr.write(line + "\n")
+            except (OSError, ValueError):
+                return
         return
-    with _state_lock:
+    with _write_lock:
         jsonl, text = target_paths()
-        _append(jsonl, line + "\n")
-        _append(text, f"{record['ts']} {provider} {event}/{stage} {line}\n")
+        try:
+            jsonl.parent.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            return
+        _cleanup(jsonl.parent)
+        _rotate(jsonl)
+        _rotate(text)
+        _write(jsonl, line + "\n")
+        _write(text, f"{record['ts']} {provider} {event}/{stage} {line}\n")
 
 
 def register_call(call_id: str, name: str, arguments: Any) -> None:
     if not call_id:
         return
+    entry = {"name": name, "arguments": truncate_preview(arguments)}
     with _state_lock:
-        _registry[call_id] = {"name": name, "arguments": truncate_preview(arguments)}
+        _registry[call_id] = entry
         _registry.move_to_end(call_id)
         while len(_registry) > REGISTRY_MAX:
             _registry.popitem(last=False)
@@ -186,9 +261,21 @@ def lookup_call(call_id: str) -> dict[str, Any] | None:
         return dict(entry) if entry else None
 
 
+def _result_seen(key: tuple[str, str, str]) -> bool:
+    with _state_lock:
+        if key in _results:
+            _results.move_to_end(key)
+            return True
+        _results[key] = None
+        while len(_results) > RESULT_CACHE_MAX:
+            _results.popitem(last=False)
+        return False
+
+
 def reset() -> None:
     with _state_lock:
         _registry.clear()
+        _results.clear()
 
 
 def _call_field(call: Any, key: str) -> Any:
@@ -197,16 +284,16 @@ def _call_field(call: Any, key: str) -> Any:
     return getattr(call, key, None)
 
 
-def capture_parse(provider: str, raw: str, parsed: Any, tool_schemas: Any = None) -> None:
+def capture_parse(provider: str, raw: str, parsed: Any, tool_schemas: Any = None, error: str | None = None) -> None:
     mode = trace_mode()
     if mode is None:
         return
     calls: list[Any] = []
-    tail = ""
+    wrapper = ""
     if parsed is not None:
         try:
             calls = list(parsed[0] or [])
-            tail = parsed[1] or ""
+            wrapper = parsed[1] or ""
         except (TypeError, IndexError, KeyError):
             calls = []
     schemas = list(tool_schemas) if isinstance(tool_schemas, dict) else []
@@ -218,7 +305,10 @@ def capture_parse(provider: str, raw: str, parsed: Any, tool_schemas: Any = None
         arguments = _call_field(call, "arguments")
         register_call(call_id, name, arguments)
         entries.append({"id": call_id, "name": name, "arguments": truncate_preview(arguments)})
-    _emit("parse", "parsed", provider, {"count": len(entries), "calls": entries, "text": truncate_preview(tail)}, mode)
+    summary: dict[str, Any] = {"count": len(entries), "calls": entries, "wrapper": truncate_preview(wrapper)}
+    if error:
+        summary["error"] = error
+    _emit("parse", "parsed", provider, summary, mode)
     if entries:
         formatted = {
             "role": "assistant",
@@ -227,29 +317,51 @@ def capture_parse(provider: str, raw: str, parsed: Any, tool_schemas: Any = None
         _emit("parse", "formatted", provider, {"message": formatted}, mode)
         _emit("parse", "dispatch", provider, {"ids": [item["id"] for item in entries]}, mode)
     elif raw:
-        _emit("parse", "unparsed", provider, {"text": truncate_preview(raw)}, mode)
+        _emit("parse", "unparsed", provider, {"error": error or "unparsed", "text": truncate_preview(raw)}, mode)
 
 
-def capture_tool_message(provider: str, message: dict[str, Any]) -> None:
+def capture_fix(provider: str, before: Any, after: Any) -> None:
     mode = trace_mode()
     if mode is None:
         return
-    calls = message.get("tool_calls") if isinstance(message, dict) else None
-    if not isinstance(calls, list) or not calls:
+    try:
+        before_map = {str(item[0]): item[1] for item in before}
+        after_map = {str(item[0]): item[1] for item in after}
+    except (TypeError, IndexError, KeyError):
         return
-    payload = []
-    for call in calls:
-        if not isinstance(call, dict):
-            continue
-        function = call.get("function") if isinstance(call.get("function"), dict) else {}
-        payload.append(
-            {
-                "id": call.get("id"),
-                "name": function.get("name"),
-                "arguments": truncate_preview(function.get("arguments")),
-            }
-        )
-    _emit("dispatch", "tool_calls", provider, {"calls": payload, "count": len(payload)}, mode)
+    renamed = [{"id": key, "from": value, "to": after_map[key]} for key, value in before_map.items() if key in after_map and after_map[key] != value]
+    dropped = [key for key in before_map if key not in after_map]
+    if not renamed and not dropped:
+        return
+    _emit("fix", "calls", provider, {"renamed": renamed, "dropped": dropped}, mode)
+
+
+def capture_trim(provider: str, kind: str, kept: int, total: int) -> None:
+    mode = trace_mode()
+    if mode is None or kept >= total:
+        return
+    _emit("trim", kind, provider, {"kept": kept, "total": total, "dropped": total - kept}, mode)
+
+
+def capture_prompt(provider: str, messages: Any, tools: Any, tool_choice: Any, prompt: str, tool_mode: bool) -> None:
+    mode = trace_mode()
+    if mode is None:
+        return
+    try:
+        count = len(messages) if messages is not None else 0
+    except TypeError:
+        count = 0
+    tool_count = len(tools) if isinstance(tools, list) else 0
+    choice = tool_choice if isinstance(tool_choice, str) else None
+    data = {
+        "messages": count,
+        "tools": tool_count,
+        "tool_choice": choice,
+        "tool_mode": bool(tool_mode),
+        "chars": len(prompt or ""),
+        "text": truncate_preview(prompt),
+    }
+    _emit("prompt", "rendered", provider, data, mode)
 
 
 def _message_field(msg: Any, key: str) -> Any:
@@ -273,4 +385,81 @@ def capture_tool_results(messages: Any, provider: str = "client") -> None:
             if known:
                 name = known.get("name") or ""
         content = _message_field(msg, "content")
-        _emit("output", "result", provider, {"call_id": call_id, "name": name, "text": truncate_preview(content)}, mode)
+        text = truncate_preview(content)
+        digest = hashlib.blake2b(text.encode("utf-8", "replace"), digest_size=16).hexdigest()
+        if _result_seen((str(call_id), str(name), digest)):
+            continue
+        _emit("output", "result", provider, {"call_id": call_id, "name": name, "text": text}, mode)
+
+
+def read_trace(
+    path: Path | str | None = None,
+    tail: int = 50,
+    event: str | None = None,
+    stage: str | None = None,
+    provider: str | None = None,
+) -> list[dict[str, Any]]:
+    target = Path(path) if path else target_paths()[0]
+    try:
+        lines = target.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    records: list[dict[str, Any]] = []
+    for line in lines:
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(record, dict):
+            continue
+        if event and record.get("event") != event:
+            continue
+        if stage and record.get("stage") != stage:
+            continue
+        if provider and record.get("provider") != provider:
+            continue
+        records.append(record)
+    if tail > 0:
+        return records[-tail:]
+    return records
+
+
+def format_record(record: dict[str, Any]) -> str:
+    stamp = record.get("ts") or ""
+    provider = record.get("provider") or ""
+    event = record.get("event") or ""
+    stage = record.get("stage") or ""
+    raw_data = record.get("data")
+    data: dict[str, Any] = raw_data if isinstance(raw_data, dict) else {}
+    head = f"{stamp} {provider} {event}/{stage}"
+    if event == "parse" and stage == "parsed":
+        calls = data.get("calls") or []
+        names = ",".join(str(item.get("name")) for item in calls if isinstance(item, dict))
+        return f"{head} count={data.get('count')} calls={names}"
+    if event == "parse" and stage in ("unparsed", "raw"):
+        return f"{head} {str(data.get('text') or '')[:120]!r}"
+    if event == "output":
+        return f"{head} {data.get('name') or data.get('call_id')}: {str(data.get('text') or '')[:120]!r}"
+    if event == "prompt":
+        return f"{head} messages={data.get('messages')} tools={data.get('tools')} mode={data.get('tool_mode')} chars={data.get('chars')}"
+    if event in ("fix", "trim"):
+        return f"{head} {json.dumps(data, ensure_ascii=False, default=str)[:160]}"
+    return head
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="danyapi.tools.trace", description="Read a tool call trace file")
+    parser.add_argument("path", nargs="?", help="jsonl file, defaults to today's file")
+    parser.add_argument("-n", "--tail", type=int, default=50, help="show the last N matching records, 0 for all")
+    parser.add_argument("--event", help="filter by event, for example parse or output")
+    parser.add_argument("--stage", help="filter by stage, for example raw or result")
+    parser.add_argument("--provider", help="filter by provider")
+    args = parser.parse_args(argv)
+    records = read_trace(args.path, args.tail, args.event, args.stage, args.provider)
+    for record in records:
+        print(format_record(record))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

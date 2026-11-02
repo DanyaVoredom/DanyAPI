@@ -175,4 +175,3 @@ def test_out_of_range_numbers_are_clamped():
 
 def test_nested_argument_keys_resolve_to_known_properties():
     assert _args('{"name": "get_weather", "arguments": {"params.city": "Moscow"}}', [WEATHER]) == {"city": "Moscow"}
-

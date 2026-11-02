@@ -234,6 +234,7 @@ def test_tool_schema_map_rejects_mutation():
         raise AssertionError("tool schema map must be read-only")
     assert schemas["f"] == {"a": "string"}
 
+
 def test_unclosed_parameters_with_a_schema_stay_fast():
     text = '<parameter name="a">' * 20000
     started = time.process_time()

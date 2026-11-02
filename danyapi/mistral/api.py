@@ -171,7 +171,7 @@ def _unwrap_call_arguments(call: ToolCall, tool_schemas: dict[str, dict[str, Any
 def _parse_reply_calls(text: str, tool_schemas: dict[str, dict[str, Any]]) -> tuple[list[ToolCall], str] | None:
     if not tool_schemas:
         return None
-    parsed = parse_tool_calls(text, tool_schemas)
+    parsed = parse_tool_calls(text, tool_schemas, provider="mistral")
     if parsed is None or not parsed[0]:
         return None
     calls, wrapper = parsed

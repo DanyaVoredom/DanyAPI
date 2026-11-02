@@ -354,12 +354,14 @@ def _build_limited_message(
 ) -> tuple[dict, str]:
     message: dict
     if tool_mode:
-        parsed = toolemu.parse_tool_calls(rec.content, tool_schemas)
+        parsed = toolemu.parse_tool_calls(rec.content, tool_schemas, provider="qwen")
         if parsed is not None:
             tool_calls, tool_text = parsed
             if tool_calls:
                 if _max_calls(parallel_tool_calls) is not None:
+                    total_calls = len(tool_calls)
                     tool_calls = tool_calls[: _max_calls(parallel_tool_calls)]
+                    toolemu.trace.capture_trim("qwen", "tool_calls", len(tool_calls), total_calls)
                 message = toolemu.format_tool_message(tool_calls, tool_text, rec.reasoning)
                 tail = message.get("content")
                 if isinstance(tail, str):
@@ -414,7 +416,7 @@ class _CollectRequest:
     def rebuild_prompt(self) -> None:
         if self.messages is None:
             return
-        self.prompt, self.tool_mode = toolemu.build_prompt(self.messages, self.tools, self.tool_choice, False, self.response_format)
+        self.prompt, self.tool_mode = toolemu.build_prompt(self.messages, self.tools, self.tool_choice, False, self.response_format, "qwen")
         self.tool_schemas = toolemu.tool_schema_map(self.tools)
         self.prompt_with_images = _append_image_markdown(self.prompt, self.messages)
 

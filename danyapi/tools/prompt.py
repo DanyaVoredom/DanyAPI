@@ -662,8 +662,21 @@ def build_prompt(
     tool_choice: Any = None,
     has_session: bool = False,
     response_format: Any = None,
+    provider: str = "client",
 ) -> tuple[str, bool]:
-    trace.capture_tool_results(messages)
+    trace.capture_tool_results(messages, provider)
+    prompt, tool_mode = _render_prompt(messages, tools, tool_choice, has_session, response_format)
+    trace.capture_prompt(provider, messages, tools, tool_choice, prompt, tool_mode)
+    return prompt, tool_mode
+
+
+def _render_prompt(
+    messages: list[Any],
+    tools: list[Any] | None = None,
+    tool_choice: Any = None,
+    has_session: bool = False,
+    response_format: Any = None,
+) -> tuple[str, bool]:
     schema = render_tool_schema(tools, tool_choice)
     tools_present = schema is not None
     tools_allowed = _choice_name(tool_choice) != "none"

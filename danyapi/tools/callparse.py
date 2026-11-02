@@ -1381,24 +1381,34 @@ def parse_tool_calls(
     tool_schemas: dict[str, dict[str, Any]] | None = None,
     tool_details: dict[str, dict[str, Any]] | None = None,
     fix_mode: str | None = None,
+    provider: str = "toolparse",
 ) -> tuple[list[ToolCall], str] | None:
     try:
         result = _parse_tool_calls_impl(text, tool_schemas, None)
-        if result is None:
-            return None
+    except Exception:
+        logger.debug("tool call parsing failed", exc_info=True)
+        trace.capture_parse(provider, text, None, tool_schemas, error="exception")
+        return None
+    if result is None:
+        trace.capture_parse(provider, text, None, tool_schemas, error="unrecognized")
+        return None
+    try:
         calls, wrapper = result
         normalized = [ToolCall(call.id, _normalize_call_name(call.name, tool_schemas), call.arguments) for call in calls]
         normalized = [_clean_call(call) for call in normalized]
         normalized = _dedupe_calls(normalized)[0]
+        before = [(call.id, call.name) for call in normalized]
         if fix_mode:
             normalized = fix_tool_calls(normalized, tool_schemas, tool_details, fix_mode)
         elif isinstance(tool_schemas, dict) and tool_schemas:
             normalized = fix_tool_calls(normalized, tool_schemas, tool_details, "auto")
+        trace.capture_fix(provider, before, [(call.id, call.name) for call in normalized])
         normalized = _dedupe_calls(normalized)[0]
     except Exception:
-        logger.debug("tool call parsing failed", exc_info=True)
+        logger.debug("tool call normalization failed", exc_info=True)
+        trace.capture_parse(provider, text, None, tool_schemas, error="normalize")
         return None
-    trace.capture_parse("toolparse", text, (normalized, wrapper), tool_schemas)
+    trace.capture_parse(provider, text, (normalized, wrapper), tool_schemas)
     return normalized, wrapper
 
 

@@ -402,12 +402,14 @@ def _build_assistant_message(
     max_calls: int | None = None,
 ) -> tuple[dict, str]:
     if tool_mode:
-        parsed = toolemu.parse_tool_calls(content, tool_schemas)
+        parsed = toolemu.parse_tool_calls(content, tool_schemas, provider="deepseek")
         if parsed is not None:
             tool_calls, tool_text = parsed
             if tool_calls:
+                total_calls = len(tool_calls)
                 if max_calls is not None:
                     tool_calls = tool_calls[:max_calls]
+                    toolemu.trace.capture_trim("deepseek", "tool_calls", len(tool_calls), total_calls)
                 return toolemu.format_tool_message(tool_calls, tool_text, reasoning), "tool_calls"
     message = {"role": "assistant", "content": toolemu.strip_dsml(content)}
     if reasoning:
@@ -635,7 +637,7 @@ def _reduced_prompt_variants(
     variants: list[tuple[str, bool, dict[str, Any]]] = []
     if tools:
         try:
-            prompt, tool_mode = toolemu.build_prompt(messages, None, None, False, response_format)
+            prompt, tool_mode = toolemu.build_prompt(messages, None, None, False, response_format, provider="deepseek")
             if prompt != original_prompt:
                 variants.append((prompt, tool_mode, {}))
         except ValueError:
@@ -651,14 +653,14 @@ def _reduced_prompt_variants(
         reduced_msgs.append(last_input)
     if reduced_msgs:
         try:
-            prompt, tool_mode = toolemu.build_prompt(reduced_msgs, None, None, False, response_format)
+            prompt, tool_mode = toolemu.build_prompt(reduced_msgs, None, None, False, response_format, provider="deepseek")
             if prompt != original_prompt:
                 variants.append((prompt, tool_mode, {}))
         except ValueError:
             pass
     if reduced_msgs and tools:
         try:
-            prompt, tool_mode = toolemu.build_prompt(reduced_msgs, tools, tool_choice, False, response_format)
+            prompt, tool_mode = toolemu.build_prompt(reduced_msgs, tools, tool_choice, False, response_format, provider="deepseek")
             if prompt != original_prompt and not any(v[0] == prompt for v in variants):
                 variants.append((prompt, tool_mode, toolemu.tool_schema_map(tools)))
         except ValueError:
@@ -734,7 +736,7 @@ async def _collect_non_stream(
         session, session_key, parent_message_id = await _prepare_session(account, pool, existing_sid, context_seq)
         if (session_key != existing_sid or session is not cached_session) and messages is not None:
             try:
-                prompt, tool_mode = toolemu.build_prompt(messages, tools, tool_choice, False, response_format)
+                prompt, tool_mode = toolemu.build_prompt(messages, tools, tool_choice, False, response_format, provider="deepseek")
             except ValueError:
                 pass
             tool_schemas = toolemu.tool_schema_map(tools)
@@ -772,7 +774,7 @@ async def _collect_non_stream(
                         stale_rebuilt = True
                         _drop_session(pool, account, session_key)
                         try:
-                            prompt, tool_mode = toolemu.build_prompt(messages, tools, tool_choice, False, response_format)
+                            prompt, tool_mode = toolemu.build_prompt(messages, tools, tool_choice, False, response_format, provider="deepseek")
                             tool_schemas = toolemu.tool_schema_map(tools)
                         except (ValueError, TypeError, AttributeError) as build_exc:
                             raise exc from build_exc
@@ -818,7 +820,7 @@ async def _collect_non_stream(
                     and messages is not None
                 ):
                     try:
-                        rebuilt_prompt, rebuilt_tool_mode = toolemu.build_prompt(messages, tools, tool_choice, False, response_format)
+                        rebuilt_prompt, rebuilt_tool_mode = toolemu.build_prompt(messages, tools, tool_choice, False, response_format, provider="deepseek")
                     except (ValueError, TypeError, AttributeError):
                         rebuilt_prompt = None
                     if rebuilt_prompt is not None:
@@ -971,7 +973,7 @@ async def _stream_openai(
 
         if (session_key != existing_sid or session is not cached_session) and messages is not None:
             try:
-                prompt, tool_mode = toolemu.build_prompt(messages, tools, tool_choice, False, response_format)
+                prompt, tool_mode = toolemu.build_prompt(messages, tools, tool_choice, False, response_format, provider="deepseek")
             except ValueError:
                 pass
             tool_schemas = toolemu.tool_schema_map(tools)
@@ -1106,7 +1108,7 @@ async def _stream_openai(
                     stale_rebuilt = True
                     _drop_session(pool, account, session_key)
                     try:
-                        prompt, tool_mode = toolemu.build_prompt(messages, tools, tool_choice, False, response_format)
+                        prompt, tool_mode = toolemu.build_prompt(messages, tools, tool_choice, False, response_format, provider="deepseek")
                         tool_schemas = toolemu.tool_schema_map(tools)
                     except ValueError:
                         detail = exc.detail if isinstance(exc.detail, str) else str(exc.detail)
@@ -1178,7 +1180,7 @@ async def _stream_openai(
                 continue
             if not _is_input_exceeds_limit(rec) and _is_fake_context_hint(rec) and had_cached_session and not stale_rebuilt and messages is not None:
                 try:
-                    rebuilt_prompt, rebuilt_tool_mode = toolemu.build_prompt(messages, tools, tool_choice, False, response_format)
+                    rebuilt_prompt, rebuilt_tool_mode = toolemu.build_prompt(messages, tools, tool_choice, False, response_format, provider="deepseek")
                 except (ValueError, TypeError, AttributeError):
                     rebuilt_prompt = None
                 if rebuilt_prompt is not None:
@@ -1316,7 +1318,7 @@ async def _stream_openai(
         finish = _done_finish(rec.status)
         tool_call_deltas: list[dict] = []
         if tool_mode:
-            parsed = toolemu.parse_tool_calls(content_buf or rec.content, tool_schemas)
+            parsed = toolemu.parse_tool_calls(content_buf or rec.content, tool_schemas, provider="deepseek")
             tool_calls = parsed[0] if parsed is not None and parsed[0] else None
             if tool_calls:
                 if _output_truncated(rec.status):
@@ -1333,7 +1335,9 @@ async def _stream_openai(
                     return
                 max_calls = _max_calls(parallel_tool_calls)
                 if max_calls is not None:
+                    total_calls = len(tool_calls)
                     tool_calls = tool_calls[:max_calls]
+                    toolemu.trace.capture_trim("deepseek", "tool_calls", len(tool_calls), total_calls)
                 tool_call_deltas = toolemu.tool_call_deltas(tool_calls)
                 tail_text = content_piece("", final=True)
                 if tail_text:

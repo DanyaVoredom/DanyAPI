@@ -22,7 +22,7 @@ def open_attr(name, attr, value):
 
 @pytest.fixture(autouse=True)
 def _clean(monkeypatch):
-    for key in (trace.TRACE_ENV, trace.TRACE_DIR_ENV, trace.TRACE_FILE_ENV):
+    for key in (trace.TRACE_ENV, trace.TRACE_DIR_ENV, trace.TRACE_FILE_ENV, trace.CAPTURE_ENV):
         monkeypatch.delenv(key, raising=False)
     trace.reset()
     yield
@@ -35,34 +35,62 @@ def _read_events():
 
 
 def _enable(monkeypatch, tmp_path):
+    monkeypatch.setenv(trace.CAPTURE_ENV, "1")
     monkeypatch.setenv(trace.TRACE_ENV, "1")
     monkeypatch.setenv(trace.TRACE_DIR_ENV, str(tmp_path))
 
 
-def test_disabled_by_default(monkeypatch, tmp_path):
+def test_capture_disabled_by_default(monkeypatch, tmp_path):
     monkeypatch.setenv(trace.TRACE_DIR_ENV, str(tmp_path))
+    assert trace.capture_enabled() is False
     assert trace.trace_mode() is None
     assert trace.enabled() is False
     trace.capture_parse("p", "text", None)
     assert list(tmp_path.iterdir()) == []
 
 
-@pytest.mark.parametrize("value", ["0", "off", "false", "no", "none", "disabled"])
-def test_off_modes(monkeypatch, value):
-    monkeypatch.setenv(trace.TRACE_ENV, value)
+@pytest.mark.parametrize("value", ["1", "on", "TRUE", "yes", "stderr"])
+def test_capture_flag_on(monkeypatch, value):
+    monkeypatch.setenv(trace.CAPTURE_ENV, value)
+    assert trace.capture_enabled() is True
+
+
+@pytest.mark.parametrize("value", ["", "0", "off", "false", "no", "none"])
+def test_capture_flag_off(monkeypatch, value):
+    monkeypatch.setenv(trace.CAPTURE_ENV, value)
+    assert trace.capture_enabled() is False
+
+
+def test_trace_flag_ignored_when_capture_off(monkeypatch):
+    monkeypatch.setenv(trace.TRACE_ENV, "1")
     assert trace.trace_mode() is None
 
 
 @pytest.mark.parametrize("value", ["1", "on", "true", "yes", "file", "jsonl"])
 def test_file_modes(monkeypatch, value):
+    monkeypatch.setenv(trace.CAPTURE_ENV, "1")
     monkeypatch.setenv(trace.TRACE_ENV, value)
     assert trace.trace_mode() == "file"
 
 
+@pytest.mark.parametrize("value", ["0", "off", "false", "no"])
+def test_off_modes_when_capture_on(monkeypatch, value):
+    monkeypatch.setenv(trace.CAPTURE_ENV, "1")
+    monkeypatch.setenv(trace.TRACE_ENV, value)
+    assert trace.trace_mode() is None
+
+
 @pytest.mark.parametrize("value", ["stderr", "console", "-"])
 def test_stderr_modes(monkeypatch, value):
+    monkeypatch.setenv(trace.CAPTURE_ENV, "1")
     monkeypatch.setenv(trace.TRACE_ENV, value)
     assert trace.trace_mode() == "stderr"
+
+
+def test_unknown_mode_defaults_to_file(monkeypatch):
+    monkeypatch.setenv(trace.CAPTURE_ENV, "1")
+    monkeypatch.setenv(trace.TRACE_ENV, "maybe")
+    assert trace.trace_mode() == "file"
 
 
 def test_mask_secrets():
@@ -125,22 +153,50 @@ def test_capture_parse_writes_files(monkeypatch, tmp_path):
     events = _read_events()
     assert [event["stage"] for event in events] == ["raw", "parsed", "formatted", "dispatch"]
     assert events[1]["data"]["calls"][0]["name"] == "read"
+    assert events[1]["data"]["wrapper"] == "tail"
     assert trace.target_paths()[1].exists()
 
 
 def test_capture_parse_unparsed(monkeypatch, tmp_path):
     _enable(monkeypatch, tmp_path)
-    trace.capture_parse("prov", "plain text", None)
-    assert [event["stage"] for event in _read_events()] == ["raw", "parsed", "unparsed"]
+    trace.capture_parse("prov", "plain text", None, error="unrecognized")
+    events = _read_events()
+    assert [event["stage"] for event in events] == ["raw", "parsed", "unparsed"]
+    assert events[2]["data"]["error"] == "unrecognized"
 
 
-def test_capture_tool_message(monkeypatch, tmp_path):
+def test_capture_fix(monkeypatch, tmp_path):
     _enable(monkeypatch, tmp_path)
-    trace.capture_tool_message("prov", {"tool_calls": [{"id": "x", "function": {"name": "f", "arguments": "{}"}}]})
-    trace.capture_tool_message("prov", {"tool_calls": []})
+    trace.capture_fix("prov", [("1", "reed"), ("2", "shell")], [("1", "read")])
+    events = _read_events()
+    assert events[0]["event"] == "fix"
+    assert events[0]["data"]["renamed"] == [{"id": "1", "from": "reed", "to": "read"}]
+    assert events[0]["data"]["dropped"] == ["2"]
+
+
+def test_capture_fix_noop(monkeypatch, tmp_path):
+    _enable(monkeypatch, tmp_path)
+    trace.capture_fix("prov", [("1", "read")], [("1", "read")])
+    assert not trace.target_paths()[0].exists()
+
+
+def test_capture_trim(monkeypatch, tmp_path):
+    _enable(monkeypatch, tmp_path)
+    trace.capture_trim("prov", "calls", 2, 5)
+    trace.capture_trim("prov", "calls", 5, 5)
     events = _read_events()
     assert len(events) == 1
-    assert events[0]["data"]["count"] == 1
+    assert events[0]["data"] == {"kept": 2, "total": 5, "dropped": 3}
+
+
+def test_capture_prompt(monkeypatch, tmp_path):
+    _enable(monkeypatch, tmp_path)
+    trace.capture_prompt("prov", [{"role": "user"}], [{"type": "function"}], "auto", "hello", True)
+    events = _read_events()
+    assert events[0]["event"] == "prompt"
+    assert events[0]["data"]["messages"] == 1
+    assert events[0]["data"]["tools"] == 1
+    assert events[0]["data"]["tool_mode"] is True
 
 
 def test_capture_tool_results(monkeypatch, tmp_path):
@@ -158,6 +214,14 @@ def test_capture_tool_results(monkeypatch, tmp_path):
     assert events[1]["data"]["name"] == "shell"
 
 
+def test_capture_tool_results_deduped(monkeypatch, tmp_path):
+    _enable(monkeypatch, tmp_path)
+    messages = [{"role": "tool", "tool_call_id": "c1", "content": "same"}]
+    trace.capture_tool_results(messages)
+    trace.capture_tool_results(messages)
+    assert len(_read_events()) == 1
+
+
 def test_capture_tool_results_no_messages(monkeypatch, tmp_path):
     _enable(monkeypatch, tmp_path)
     trace.capture_tool_results(None)
@@ -165,12 +229,14 @@ def test_capture_tool_results_no_messages(monkeypatch, tmp_path):
 
 
 def test_stderr_mode(monkeypatch, capsys):
+    monkeypatch.setenv(trace.CAPTURE_ENV, "1")
     monkeypatch.setenv(trace.TRACE_ENV, "stderr")
     trace.capture_parse("prov", "text", None)
     assert '"stage": "raw"' in capsys.readouterr().err
 
 
 def test_explicit_file(monkeypatch, tmp_path):
+    monkeypatch.setenv(trace.CAPTURE_ENV, "1")
     monkeypatch.setenv(trace.TRACE_ENV, "1")
     monkeypatch.setenv(trace.TRACE_FILE_ENV, str(tmp_path / "custom.log"))
     jsonl, text = trace.target_paths()
@@ -180,6 +246,7 @@ def test_explicit_file(monkeypatch, tmp_path):
 
 def test_rotation(monkeypatch, tmp_path):
     target = tmp_path / "big.jsonl"
+    monkeypatch.setenv(trace.CAPTURE_ENV, "1")
     monkeypatch.setenv(trace.TRACE_ENV, "1")
     monkeypatch.setenv(trace.TRACE_FILE_ENV, str(target.with_suffix(".log")))
     target.write_bytes(b"x" * (trace.MAX_FILE_BYTES + 1))
@@ -190,6 +257,7 @@ def test_rotation(monkeypatch, tmp_path):
 def test_append_failure_is_ignored(monkeypatch, tmp_path):
     blocker = tmp_path / "blocker"
     blocker.write_text("x", encoding="utf-8")
+    monkeypatch.setenv(trace.CAPTURE_ENV, "1")
     monkeypatch.setenv(trace.TRACE_ENV, "1")
     monkeypatch.setenv(trace.TRACE_DIR_ENV, str(blocker / "nested"))
     trace.capture_parse("prov", "text", None)
@@ -210,13 +278,22 @@ def test_parse_tool_calls_emits_trace(monkeypatch, tmp_path):
             close_tag("tool_calls"),
         ]
     )
-    assert parse_tool_calls(payload) is not None
+    assert parse_tool_calls(payload, provider="deepseek") is not None
     events = _read_events()
-    assert events[0]["provider"] == "toolparse"
+    assert events[0]["provider"] == "deepseek"
     assert events[1]["data"]["count"] == 1
 
 
-def test_build_prompt_emits_tool_results(monkeypatch, tmp_path):
+def test_parse_tool_calls_unparsed_traced(monkeypatch, tmp_path):
+    from danyapi.tools import parse_tool_calls
+
+    _enable(monkeypatch, tmp_path)
+    assert parse_tool_calls("just prose", provider="qwen") is None
+    events = _read_events()
+    assert [event["stage"] for event in events] == ["raw", "parsed", "unparsed"]
+
+
+def test_build_prompt_emits_events(monkeypatch, tmp_path):
     from danyapi.tools import build_prompt
 
     _enable(monkeypatch, tmp_path)
@@ -224,7 +301,45 @@ def test_build_prompt_emits_tool_results(monkeypatch, tmp_path):
         {"role": "user", "content": "hi"},
         {"role": "tool", "tool_call_id": "call_1", "content": "body"},
     ]
-    build_prompt(messages)
+    build_prompt(messages, provider="deepseek")
     events = _read_events()
     assert events[0]["event"] == "output"
     assert events[0]["data"]["text"] == "body"
+    assert events[1]["event"] == "prompt"
+    assert events[1]["provider"] == "deepseek"
+
+
+def test_session_field(monkeypatch, tmp_path):
+    _enable(monkeypatch, tmp_path)
+    trace.bind_session("sess-1")
+    try:
+        trace.capture_parse("prov", "text", None)
+    finally:
+        trace.bind_session("")
+    assert _read_events()[0]["session"] == "sess-1"
+
+
+def test_read_trace_filters(monkeypatch, tmp_path):
+    _enable(monkeypatch, tmp_path)
+    trace.capture_parse("a", "one", None)
+    trace.capture_parse("b", "two", None)
+    jsonl, _ = trace.target_paths()
+    assert len(trace.read_trace(jsonl)) == 6
+    assert len(trace.read_trace(jsonl, event="parse", stage="raw", provider="b")) == 1
+    assert trace.read_trace(jsonl, tail=2) == trace.read_trace(jsonl)[-2:]
+    assert trace.read_trace(tmp_path / "missing.jsonl") == []
+
+
+def test_format_record():
+    assert trace.format_record({"event": "prompt", "stage": "rendered", "data": {"messages": 2, "tools": 1, "tool_mode": True, "chars": 5}}).endswith(
+        "messages=2 tools=1 mode=True chars=5"
+    )
+    assert trace.format_record({"event": "output", "stage": "result", "data": {"name": "read", "text": "body"}}).endswith("read: 'body'")
+
+
+def test_cli_main(monkeypatch, tmp_path, capsys):
+    _enable(monkeypatch, tmp_path)
+    trace.capture_parse("prov", "text", None)
+    jsonl, _ = trace.target_paths()
+    assert trace.main([str(jsonl), "--event", "parse", "--stage", "raw"]) == 0
+    assert "parse/raw" in capsys.readouterr().out
