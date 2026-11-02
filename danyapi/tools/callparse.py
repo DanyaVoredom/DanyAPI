@@ -1436,6 +1436,8 @@ def parse_tool_calls_debug(
             report["fixes"].append({"call_id": call.id, "kind": "drop_duplicate_call", "name": call.name})
         if tool_details is not None:
             applied = fix_tool_calls(applied, tool_schemas, tool_details, "report", report)
+        elif isinstance(tool_schemas, dict) and tool_schemas:
+            applied = fix_tool_calls(applied, tool_schemas, tool_details, "auto", report)
         report["parsed"] = True
         report["renamed"] = renamed
         report["calls"] = [{"id": call.id, "name": call.name, "arguments": call.arguments} for call in applied]

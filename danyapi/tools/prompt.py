@@ -388,6 +388,16 @@ def _escape_markup(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
+_BLOCK_TAG_START_RE = re.compile(
+    r"<(?=/?(?:tool\s*calls?|tool_calls?|function\s*calls?|function_calls?|invoke|parameter|tool_result|tools|json_mode|user|system|assistant)\b)",
+    re.IGNORECASE,
+)
+
+
+def _neutralize_block_tags(text: str) -> str:
+    return _BLOCK_TAG_START_RE.sub("<", text)
+
+
 MAX_FINGERPRINT_CHARS = 256
 MAX_FINGERPRINT_FULL = 65536
 
@@ -471,11 +481,11 @@ def render_message(msg: Any) -> str:
     role = _msg_field(msg, "role", "user")
     text = _strip_dsml(_content_text(_msg_field(msg, "content", "")))
     if role in ("user", "system", "developer"):
-        return _wrap_block("system" if role == "developer" else role, text) if text else ""
+        return _wrap_block("system" if role == "developer" else role, _neutralize_block_tags(text)) if text else ""
     if role == "assistant":
         parts = []
         if text:
-            parts.append(text)
+            parts.append(_neutralize_block_tags(text))
         for call in _tool_calls(msg):
             mention = _render_tool_call_mention(call)
             if mention:
