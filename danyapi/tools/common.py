@@ -51,7 +51,8 @@ def _json_safe(value: Any, depth: int = 0) -> Any:
 def dumps_arguments(value: Any) -> str:
     try:
         text = json.dumps(value, ensure_ascii=False, allow_nan=False)
-        text.encode("utf-8")
+        if not text.isascii():
+            text.encode("utf-8")
         return text
     except (TypeError, ValueError, RecursionError, UnicodeEncodeError):
         pass
@@ -111,7 +112,9 @@ class ToolCall:
     @classmethod
     def create(cls, name: str, arguments: Any) -> ToolCall:
         call_id = f"call_{uuid.uuid4().hex[:12]}"
-        if isinstance(name, str):
+        if not isinstance(name, str):
+            name = str(name)
+        else:
             stripped = name.strip()
             if stripped:
                 name = stripped

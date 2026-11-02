@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
@@ -35,7 +36,6 @@ def _name_key(name: str) -> str:
     return re.sub(r"[^0-9a-z]+", "", _casefold(name))
 
 
-@lru_cache(maxsize=256)
 def _folded_keys(keys: tuple[Any, ...]) -> dict[str, str]:
     return _folded_names(keys)
 
@@ -113,12 +113,12 @@ def _schema_scope(tool_schemas: dict[str, dict[str, Any]]) -> tuple[tuple[Any, .
     if scope is not None:
         return scope
     keys = tuple(tool_schemas)
+    signature = _scope_signature(tool_schemas)
     with _scope_cache_lock:
         stored = _scope_cache[0] if _scope_cache else None
         cached_keys = _scope_state[0] if _scope_state else None
-        if stored is not None and cached_keys == keys and stored == _scope_signature(tool_schemas):
+        if stored is not None and cached_keys == keys and stored == signature:
             return stored
-    signature = _scope_signature(tool_schemas)
     with _scope_cache_lock:
         if _scope_cache:
             _scope_cache[0] = signature
@@ -339,7 +339,7 @@ def _value_signature(value: Any, depth: int = 0) -> Any:
     if isinstance(value, str):
         if len(value) <= _SIG_STRING_MAX:
             return value
-        return (len(value), hash(value))
+        return (len(value), hashlib.sha256(value.encode("utf-8", "surrogatepass")).hexdigest())
     if isinstance(value, bool) or value is None:
         return value
     if isinstance(value, int):
@@ -446,10 +446,7 @@ def tool_schema_map(tools: list[Any] | None) -> dict[str, dict[str, Any]]:
     result.nullable = nullable
     result.scope = (
         tuple(result),
-        tuple(
-            (name, tuple(spec["_aliases"])) if isinstance(spec.get("_aliases"), (list, tuple)) else (name, ())
-            for name, spec in result.items()
-        ),
+        tuple((name, tuple(spec["_aliases"])) if isinstance(spec.get("_aliases"), (list, tuple)) else (name, ()) for name, spec in result.items()),
     )
     result.freeze()
     with _tool_schema_map_cache_lock:

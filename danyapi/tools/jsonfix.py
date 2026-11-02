@@ -603,8 +603,8 @@ def _coerce_scalar(value: str, json_type: Any) -> Any:
             return value
         if not math.isfinite(number):
             return value
-        if json_type == "integer" and not number.is_integer():
-            return value
+        if json_type == "integer":
+            return int(number) if number.is_integer() else value
         return number
     if json_type == "boolean":
         coerced = _coerce_bool_literal(value)

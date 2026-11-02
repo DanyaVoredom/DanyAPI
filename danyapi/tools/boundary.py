@@ -228,7 +228,7 @@ def _json_hold(text: str, start: int) -> int:
     key = key.split(":", 1)[0].rstrip().rstrip("'\"")
     if not key:
         return brace
-    if key in _JSON_KEY_PREFIXES or any(candidate.startswith(key) for candidate in _JSON_KEY_PREFIXES):
+    if key in _JSON_KEY_PREFIXES:
         return brace
     return -1
 
@@ -344,6 +344,8 @@ def _boundary_may_start(text: str, start: int, names: tuple[str, ...]) -> bool:
         if text[head_start:start].strip(" \t"):
             return False
     return False
+
+
 def tool_call_boundary(
     text: str,
     start: int = 0,

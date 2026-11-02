@@ -697,7 +697,7 @@ def test_jf_integer_type_never_returns_a_fractional_float():
     assert _coerce_scalar("1.5", "integer") == "1.5"
     assert _coerce_scalar("1.5", "number") == 1.5
     assert _coerce_scalar("1.0", "integer") == 1.0
-    assert _coerce_scalar("1e2", "integer") == 100.0
+    assert _coerce_scalar("1e2", "integer") == 100
     assert _coerce_scalar("3", "integer") == 3
     assert _coerce_scalar("abc", "integer") == "abc"
     assert _coerce_scalar("inf", "integer") == "inf"

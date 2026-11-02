@@ -148,8 +148,7 @@ def _without_param_descriptions(params: Any) -> Any:
         return params
     compact = dict(params)
     compact["properties"] = {
-        name: {key: value for key, value in spec.items() if key != "description"} if isinstance(spec, dict) else spec
-        for name, spec in properties.items()
+        name: {key: value for key, value in spec.items() if key != "description"} if isinstance(spec, dict) else spec for name, spec in properties.items()
     }
     return compact
 
@@ -179,8 +178,9 @@ def append_user_content(prompt: str, extra: str) -> str:
     if not extra:
         return prompt
     close = "</user>"
-    if prompt.endswith(close):
-        return f"{prompt[: -len(close)]}\n{extra}{close}"
+    tail = prompt.rstrip()
+    if tail.endswith(close):
+        return f"{tail[: -len(close)]}\n{extra}{close}"
     return f"{prompt}\n\n{extra}" if prompt else extra
 
 
@@ -287,13 +287,15 @@ _RENDER_CACHE_MAX = 64
 
 def _tool_functions(tools: list[Any] | None) -> list[dict]:
     functions: list[dict] = []
+    seen: set[str] = set()
     for tool in tools or ():
         fn = _tool_function(tool)
         if fn is None or not isinstance(fn.get("name"), str):
             continue
         name = fn["name"].strip()
-        if not name:
+        if not name or name in seen:
             continue
+        seen.add(name)
         if name != fn["name"]:
             fn = {**fn, "name": name}
         functions.append(fn)
@@ -324,7 +326,7 @@ def render_tool_schema(tools: list[Any] | None, tool_choice: Any = None) -> str 
             lines.append(f"   parameters: {_params_field(params)}")
             argument_summary = _argument_summary(fn)
             if argument_summary:
-                lines.append(f"   arguments: {_schema_field(argument_summary, escape_markup=True)}")
+                lines.append(f"   arguments: {_schema_field(argument_summary)}")
     if choice in CHOICE_INSTRUCTIONS:
         choice_line = CHOICE_INSTRUCTIONS[choice]
     elif isinstance(choice, str) and choice not in ("auto", "none", "required"):

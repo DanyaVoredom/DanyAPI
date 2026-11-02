@@ -92,7 +92,6 @@ from .common import (
     dumps_arguments,
 )
 from .dsml import (
-    MAX_BUFFER_CHARS,
     _DSML_BLOCK,
     _DSML_CHAIN_MAX,
     _DSML_CHAR,
@@ -151,6 +150,7 @@ from .dsml import (
     _XML_SELFCLOSE,
     _XML_SKIP_ELEMENTS,
     _XML_WRAPPER_OPEN,
+    MAX_BUFFER_CHARS,
     DsmlFilter,
     _blanked,
     _drop_dangling,
@@ -272,9 +272,9 @@ from .repair import (
 )
 
 __all__ = [
-    "MAX_BUFFER_CHARS",
     "CHOICE_INSTRUCTIONS",
     "JSON_MODE_INSTRUCTION",
+    "MAX_BUFFER_CHARS",
     "TOOL_CALL_INSTRUCTION",
     "TOOL_STREAM_JSON_KEYS",
     "TOOL_STREAM_MARKERS",

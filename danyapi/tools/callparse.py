@@ -547,7 +547,7 @@ _TRUNCATE_TAGS = (
     "</parameter>",
 )
 _TRUNCATE_TAG_RE = re.compile("|".join(re.escape(tag) for tag in _TRUNCATE_TAGS), re.IGNORECASE)
-_MAX_JSON_SCAN = 200_000
+_MAX_JSON_SCAN = _MAX_PARSE_TEXT
 _MAX_JSON_CANDIDATES = 100_000
 _JSON_KEY_START = frozenset("_-.'" + "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
 
@@ -1394,7 +1394,7 @@ def parse_tool_calls(
         elif isinstance(tool_schemas, dict) and tool_schemas:
             normalized = fix_tool_calls(normalized, tool_schemas, tool_details, "auto")
         normalized = _dedupe_calls(normalized)[0]
-    except (ValueError, TypeError, KeyError, IndexError, AttributeError, RecursionError):
+    except Exception:
         logger.debug("tool call parsing failed", exc_info=True)
         return None
     return normalized, wrapper
