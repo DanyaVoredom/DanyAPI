@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import os
 import threading
 import time
 import uuid
@@ -15,7 +16,9 @@ from typing import Any
 from fastapi import HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 
+from .. import diagnostics, metrics
 from .. import tools as toolemu
+from .. import version as version_info
 from ..accounts import AccountPool, DeepSeekAccount, account_lock
 from ..aistudio import api as aistudio_api
 from ..alice import api as alice_api
@@ -454,7 +457,58 @@ async def health(request: Request) -> dict:
         return {"status": "ok"}
     byok_mode = _byok_mode()
     byok_pools = _byok_pools_state() if byok_mode else {}
-    return {"status": "ok", **_health_detail(byok_mode, byok_pools)}
+    return {
+        "status": "ok",
+        **_health_detail(byok_mode, byok_pools),
+        "version": version_info.commit(),
+        "uptime_seconds": round(time.time() - metrics.STARTED, 3),
+        "pid": os.getpid(),
+        "capture": {"mode": toolemu.trace.trace_mode(), "dir": str(toolemu.trace.trace_dir())},
+    }
+
+
+@app.get("/metrics")
+async def metrics_endpoint() -> Response:
+    extra = [f"danyapi_tool_capture {1 if toolemu.trace.trace_mode() else 0}"]
+    if not _byok_mode():
+        for provider in BYOK_PROVIDERS:
+            stats = _pool_stats(provider_pool(provider))
+            if not stats:
+                continue
+            extra.append(f'danyapi_pool_accounts{{provider="{provider}"}} {stats.get("accounts", 0)}')
+            extra.append(f'danyapi_pool_healthy{{provider="{provider}"}} {stats.get("healthy", 0)}')
+            extra.append(f'danyapi_pool_broken{{provider="{provider}"}} {stats.get("broken", 0)}')
+    return Response(metrics.render(extra), media_type="text/plain; version=0.0.4")
+
+
+@app.get("/admin/state")
+async def admin_state(request: Request) -> dict:
+    if not _is_admin(request):
+        raise HTTPException(403, "admin token required")
+    byok_mode = _byok_mode()
+    providers: dict[str, Any] = {}
+    if byok_mode:
+        pools_state = _byok_pools_state()
+        for provider in BYOK_PROVIDERS:
+            providers[provider] = _byok_provider_stats(provider, pools_state)
+    else:
+        for provider in BYOK_PROVIDERS:
+            stats = _pool_stats(provider_pool(provider)) or {}
+            providers[provider] = {
+                **stats,
+                "enabled": settings.provider_enabled(provider),
+                "models": len(provider_models(provider)),
+            }
+    return {
+        "version": version_info.commit(),
+        "uptime_seconds": round(time.time() - metrics.STARTED, 3),
+        "pid": os.getpid(),
+        "byok": byok_mode,
+        "providers": providers,
+        "usage": _usage_summary(),
+        "capture": {"mode": toolemu.trace.trace_mode(), "dir": str(toolemu.trace.trace_dir())},
+        "errors": diagnostics.recent(25),
+    }
 
 
 @app.get("/v1/providers")

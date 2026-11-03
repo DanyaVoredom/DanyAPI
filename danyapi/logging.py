@@ -10,6 +10,8 @@ from logging.handlers import QueueHandler, QueueListener, RotatingFileHandler
 from pathlib import Path
 from typing import Any
 
+from . import diagnostics
+
 DEFAULT_FORMAT = "(%(asctime)s) %(levelname)s %(name)s %(message)s"
 DEFAULT_DATEFMT = "%H:%M:%S"
 RESET = "\033[0m"
@@ -277,6 +279,7 @@ def configure() -> None:
     level = _resolve_level(settings.log_level)
     root = logging.getLogger()
     root.setLevel(level)
+    diagnostics.install(root)
     for handler in root.handlers:
         if getattr(handler, "name", None) in (CONSOLE_HANDLER_NAME, FILE_HANDLER_NAME):
             handler.setLevel(level)

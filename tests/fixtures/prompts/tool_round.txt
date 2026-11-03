@@ -1,0 +1,41 @@
+<tools>
+1. name: get_weather
+   description: Current weather
+   parameters: {"type":"object","properties":{"city":{"type":"string"},"days":{"type":"integer"}},"required":["city"]}
+   arguments: city (string, required), days (integer, optional)
+
+To call a function, reply with ONLY:
+<tool_calls>
+<invoke name="FN">
+<parameter name="ARG">value</parameter>
+</invoke>
+</tool_calls>
+Use the exact function names and argument keys from the list above.
+The numbers (1, 2, ...) only help you scan the list; always write the real function name in <invoke name="...">.
+The function name goes only into the <invoke name="..."> attribute; never write a function name inside a <parameter> tag.
+Never invent a function name or an argument key that is not in the list.
+Use only argument values that are real and present in the conversation; never guess or fabricate a value.
+If no listed function fits or a required value is unknown, reply with normal text instead of calling a function.
+Put independent calls in separate sibling <invoke> elements.
+Before sending, check the call: every function name and argument key appears in the list above, every required argument is present, and the same call with the same arguments was not sent before.
+Never split or nest tags inside the name attribute: <invoke name="FN"> is the only accepted shape, broken forms such as name="parameter name=..." are forbidden.
+You only write the call text and the environment runs it: never claim a call ran, never invent tool output, and never repeat a result that was already reported.
+Argument values must be JSON-compatible: numbers without quotes, true or false without quotes, objects and arrays as JSON.
+If you already tried to call a function but received no tool result, do not repeat the same broken output. Look at the format above and re-emit the tool call exactly in that format.
+If your previous reply was empty or cut off, re-emit the full tool call in the format above.
+A malformed call, a wrong argument name or value, or a call that fails is your own mistake and your fault alone; never blame the tool, the format, the user or the system. Read the error, correct the call and re-emit it.
+No text before or after the <tool_calls> block.
+Examples of correct calls (replace the placeholders with real values):
+<tool_calls>
+<invoke name="get_weather">
+<parameter name="city">value</parameter>
+</invoke>
+</tool_calls>
+If you do not need to call any function, reply normally with your answer and do not invent a tool call.
+</tools>
+
+<user>weather in Moscow</user>
+
+<assistant>[assistant called get_weather({"city": "Moscow"})]</assistant>
+
+<tool_result id="c1">22C</tool_result>

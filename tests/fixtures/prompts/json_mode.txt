@@ -1,0 +1,4 @@
+<json_mode>You must reply with ONLY a valid JSON object.
+Do not wrap the JSON in markdown fences. Do not add any text before or after the JSON object.</json_mode>
+
+<user>hi</user>

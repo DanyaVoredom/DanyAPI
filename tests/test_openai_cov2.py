@@ -380,6 +380,10 @@ def test_health_is_admin_gated():
         "mistral_stats",
         "aistudio_stats",
         "aihorde_stats",
+        "version",
+        "uptime_seconds",
+        "pid",
+        "capture",
     }
     assert with_token.json()["deepseek"] is False
     assert with_token.json()["deepseek_stats"] is None

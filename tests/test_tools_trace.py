@@ -343,3 +343,68 @@ def test_cli_main(monkeypatch, tmp_path, capsys):
     jsonl, _ = trace.target_paths()
     assert trace.main([str(jsonl), "--event", "parse", "--stage", "raw"]) == 0
     assert "parse/raw" in capsys.readouterr().out
+
+
+def test_stats_summary(monkeypatch, tmp_path):
+    _enable(monkeypatch, tmp_path)
+    calls = [ToolCall.create("read", {"path": "a"})]
+    trace.capture_parse("prov", "raw", (calls, "tail"))
+    trace.capture_parse("prov", "junk", None, error="unrecognized")
+    trace.capture_fix("prov", [("1", "reed")], [("1", "read")])
+    trace.capture_trim("prov", "calls", 1, 3)
+    trace.capture_prompt("prov", [{"role": "user"}], [], None, "hi", True)
+    summary = trace.stats(trace.read_trace(trace.target_paths()[0], 0))
+    assert summary["raw"] == 2
+    assert summary["parsed"] == 2
+    assert summary["unparsed"] == 1
+    assert summary["calls"] == 1
+    assert summary["fix"] == 1
+    assert summary["renamed"] == 1
+    assert summary["trim"] == 1
+    assert summary["trimmed"] == 2
+    assert summary["prompts"] == 1
+    assert summary["providers"]["prov"]["raw"] == 2
+    text = trace.format_stats(summary)
+    assert "unparsed 1" in text
+    assert "prov: raw=2" in text
+
+
+def test_replay_matches_and_mismatches(monkeypatch, tmp_path):
+    from danyapi.tools import parse_tool_calls
+
+    _enable(monkeypatch, tmp_path)
+    payload = "".join(
+        [
+            open_tag("tool_calls"),
+            open_attr("invoke", "name", "read"),
+            open_attr("parameter", "name", "path"),
+            "a",
+            close_tag("parameter"),
+            close_tag("invoke"),
+            close_tag("tool_calls"),
+        ]
+    )
+    assert parse_tool_calls(payload, provider="prov") is not None
+    records = trace.read_trace(trace.target_paths()[0], 0)
+    result = trace.replay(records)
+    assert result["matched"] == 1
+    assert result["mismatched"] == 0
+    assert result["errors"] == 0
+
+    records[1]["data"]["calls"] = [{"id": "", "name": "other", "arguments": ""}]
+    bad = trace.replay(records)
+    assert bad["mismatched"] == 1
+    assert bad["samples"][0]["expected"] == ["other"]
+
+
+def test_cli_stats_and_replay(monkeypatch, tmp_path, capsys):
+    from danyapi.tools import parse_tool_calls
+
+    _enable(monkeypatch, tmp_path)
+    payload = "".join([open_tag("tool_calls"), open_attr("invoke", "name", "read"), close_tag("invoke"), close_tag("tool_calls")])
+    assert parse_tool_calls(payload, provider="prov") is not None
+    jsonl, _ = trace.target_paths()
+    assert trace.main(["stats", str(jsonl)]) == 0
+    assert "parsed 1" in capsys.readouterr().out
+    assert trace.main(["replay", str(jsonl)]) == 0
+    assert "matched 1" in capsys.readouterr().out

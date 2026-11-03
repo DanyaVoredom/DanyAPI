@@ -9,7 +9,6 @@ import logging
 import posixpath
 import re
 import time
-import uuid
 import weakref
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
@@ -24,6 +23,7 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.types import Scope
 
+from .. import metrics
 from ..accounts import AccountPool, AccountPoolBusy, DeepSeekAccount
 from ..aihorde.accounts import AIHordeAccount
 from ..aihorde.client import ANON_KEY as AIHORDE_ANON_KEY
@@ -46,6 +46,7 @@ from ..opencode.accounts import OpenCodeAccount
 from ..opencode.client import OpenCodeClient
 from ..qwen.accounts import QwenAccount
 from ..qwen.client import QwenClient
+from ..request_context import new_request_id, set_request_id
 from ..store import JsonStore
 from ..tokens import count_messages_tokens
 from ..usage import init_tracker
@@ -951,7 +952,17 @@ def _validation_summary(errors: Any) -> str:
 
 
 def _request_id_header(request: Request) -> str:
-    return uuid.uuid4().hex
+    state = getattr(request, "state", None)
+    existing = getattr(state, "request_id", None) if state is not None else None
+    if isinstance(existing, str) and existing:
+        return existing
+    request_id = new_request_id()
+    if state is not None:
+        try:
+            state.request_id = request_id
+        except AttributeError:
+            pass
+    return request_id
 
 
 def _client_request_id(request: Request) -> str | None:
@@ -1115,16 +1126,31 @@ async def _rate_limit_pool(request: Request) -> Any:
 
 @app.middleware("http")
 async def _openai_headers(request: Request, call_next):
+    request_id = _request_id_header(request)
+    set_request_id(request_id)
     pool = await _rate_limit_pool(request)
     response = await call_next(request)
     headers = response.headers
     if not headers.get("x-request-id"):
-        headers["x-request-id"] = _request_id_header(request)
+        headers["x-request-id"] = request_id
     if not headers.get("x-ratelimit-limit-requests"):
         for key, value in _pool_rate_headers(pool).items():
             headers[key] = value
     _apply_security_headers(request, response)
     return response
+
+
+@app.middleware("http")
+async def _metrics_middleware(request: Request, call_next):
+    started = time.monotonic()
+    status = 500
+    try:
+        response = await call_next(request)
+        status = response.status_code
+        return response
+    finally:
+        route = getattr(request.scope.get("route"), "path", None) or "unmatched"
+        metrics.observe(request.method, route, status, time.monotonic() - started)
 
 
 async def _acquire_account(pool: AccountPool, session_id: str | None):

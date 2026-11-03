@@ -15,6 +15,8 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
+from ..request_context import get_request_id
+
 TRACE_ENV = "DANYAPI_TOOL_TRACE"
 TRACE_DIR_ENV = "DANYAPI_TOOL_TRACE_DIR"
 TRACE_FILE_ENV = "DANYAPI_TOOL_TRACE_FILE"
@@ -25,6 +27,7 @@ MAX_BYTES = 2048
 MAX_FILE_BYTES = 8 * 1024 * 1024
 MAX_BACKUPS = 3
 MAX_EVENT_BYTES = 64 * 1024
+MAX_RAW_CHARS = 32 * 1024
 REGISTRY_MAX = 1024
 RESULT_CACHE_MAX = 4096
 RETENTION_DAYS = 7
@@ -171,6 +174,8 @@ def _write(path: Path, payload: str) -> None:
     try:
         with path.open("a", encoding="utf-8") as handle:
             handle.write(payload)
+        if os.name != "nt":
+            os.chmod(path, 0o600)
     except OSError:
         return
 
@@ -205,6 +210,7 @@ def _emit(event: str, stage: str, provider: str, data: dict[str, Any], mode: str
         "provider": provider,
         "pid": os.getpid(),
         "session": _session.get(),
+        "request_id": get_request_id(),
         "data": data,
     }
     try:
@@ -297,7 +303,13 @@ def capture_parse(provider: str, raw: str, parsed: Any, tool_schemas: Any = None
         except (TypeError, IndexError, KeyError):
             calls = []
     schemas = list(tool_schemas) if isinstance(tool_schemas, dict) else []
-    _emit("parse", "raw", provider, {"chars": len(raw or ""), "schemas": schemas, "text": truncate_preview(raw)}, mode)
+    _emit(
+        "parse",
+        "raw",
+        provider,
+        {"chars": len(raw or ""), "schemas": schemas, "text": truncate_preview(raw), "raw": mask_secrets(raw or "")[:MAX_RAW_CHARS]},
+        mode,
+    )
     entries: list[dict[str, Any]] = []
     for call in calls:
         call_id = _call_field(call, "id") or ""
@@ -447,16 +459,159 @@ def format_record(record: dict[str, Any]) -> str:
     return head
 
 
+def stats(records: list[dict[str, Any]]) -> dict[str, Any]:
+    summary: dict[str, Any] = {
+        "events": len(records),
+        "raw": 0,
+        "parsed": 0,
+        "unparsed": 0,
+        "calls": 0,
+        "fix": 0,
+        "renamed": 0,
+        "dropped": 0,
+        "trim": 0,
+        "trimmed": 0,
+        "outputs": 0,
+        "prompts": 0,
+        "providers": {},
+    }
+    providers: dict[str, dict[str, int]] = summary["providers"]
+    for record in records:
+        event = record.get("event")
+        stage = record.get("stage")
+        raw_data = record.get("data")
+        data: dict[str, Any] = raw_data if isinstance(raw_data, dict) else {}
+        provider = str(record.get("provider") or "")
+        bucket = providers.setdefault(
+            provider,
+            {"raw": 0, "parsed": 0, "unparsed": 0, "calls": 0, "fix": 0, "trim": 0, "outputs": 0},
+        )
+        if event == "parse" and stage == "raw":
+            summary["raw"] += 1
+            bucket["raw"] += 1
+        elif event == "parse" and stage == "parsed":
+            summary["parsed"] += 1
+            bucket["parsed"] += 1
+            calls = data.get("calls")
+            if isinstance(calls, list):
+                summary["calls"] += len(calls)
+                bucket["calls"] += len(calls)
+        elif event == "parse" and stage == "unparsed":
+            summary["unparsed"] += 1
+            bucket["unparsed"] += 1
+        elif event == "fix":
+            summary["fix"] += 1
+            bucket["fix"] += 1
+            renamed = data.get("renamed")
+            dropped = data.get("dropped")
+            summary["renamed"] += len(renamed) if isinstance(renamed, list) else 0
+            summary["dropped"] += len(dropped) if isinstance(dropped, list) else 0
+        elif event == "trim":
+            summary["trim"] += 1
+            bucket["trim"] += 1
+            dropped = data.get("dropped")
+            summary["trimmed"] += dropped if isinstance(dropped, int) else 0
+        elif event == "output":
+            summary["outputs"] += 1
+            bucket["outputs"] += 1
+        elif event == "prompt":
+            summary["prompts"] += 1
+    return summary
+
+
+def format_stats(summary: dict[str, Any]) -> str:
+    lines = [
+        f"events {summary.get('events', 0)} raw {summary.get('raw', 0)} parsed {summary.get('parsed', 0)} unparsed {summary.get('unparsed', 0)}",
+        f"calls {summary.get('calls', 0)} fix {summary.get('fix', 0)} renamed {summary.get('renamed', 0)} dropped {summary.get('dropped', 0)}",
+        f"trim {summary.get('trim', 0)} trimmed {summary.get('trimmed', 0)} outputs {summary.get('outputs', 0)} prompts {summary.get('prompts', 0)}",
+    ]
+    providers = summary.get("providers")
+    if isinstance(providers, dict):
+        for provider, counts in sorted(providers.items()):
+            if not isinstance(counts, dict):
+                continue
+            lines.append(
+                "{name}: raw={raw} parsed={parsed} unparsed={unparsed} calls={calls} fix={fix} trim={trim} outputs={outputs}".format(
+                    name=provider or "-",
+                    raw=counts.get("raw", 0),
+                    parsed=counts.get("parsed", 0),
+                    unparsed=counts.get("unparsed", 0),
+                    calls=counts.get("calls", 0),
+                    fix=counts.get("fix", 0),
+                    trim=counts.get("trim", 0),
+                    outputs=counts.get("outputs", 0),
+                )
+            )
+    return "\n".join(lines)
+
+
+def replay(records: list[dict[str, Any]], provider: str | None = None) -> dict[str, Any]:
+    from .callparse import parse_tool_calls
+
+    matched = 0
+    mismatched = 0
+    errors = 0
+    samples: list[dict[str, Any]] = []
+    pending: dict[str, Any] | None = None
+    saved = os.environ.pop(CAPTURE_ENV, None)
+    try:
+        for record in records:
+            if provider and record.get("provider") != provider:
+                continue
+            if record.get("event") == "parse" and record.get("stage") == "raw":
+                pending = record
+                continue
+            if record.get("event") != "parse" or record.get("stage") != "parsed" or pending is None:
+                continue
+            raw_data = pending.get("data")
+            raw: dict[str, Any] = raw_data if isinstance(raw_data, dict) else {}
+            parsed_data = record.get("data")
+            parsed: dict[str, Any] = parsed_data if isinstance(parsed_data, dict) else {}
+            text = raw.get("raw") or raw.get("text") or ""
+            expected_calls = parsed.get("calls")
+            expected = [str(item.get("name")) for item in expected_calls if isinstance(item, dict)] if isinstance(expected_calls, list) else []
+            try:
+                result = parse_tool_calls(str(text), provider="replay")
+            except Exception:
+                errors += 1
+                pending = None
+                continue
+            actual = [call.name for call in result[0]] if result is not None else []
+            if actual == expected:
+                matched += 1
+            else:
+                mismatched += 1
+                if len(samples) < 10:
+                    samples.append({"expected": expected, "actual": actual, "provider": record.get("provider")})
+            pending = None
+    finally:
+        if saved is not None:
+            os.environ[CAPTURE_ENV] = saved
+    return {"matched": matched, "mismatched": mismatched, "errors": errors, "samples": samples}
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="danyapi.tools.trace", description="Read a tool call trace file")
+    args_list = list(sys.argv[1:] if argv is None else argv)
+    if args_list and args_list[0] not in ("tail", "stats", "replay") and not args_list[0].startswith("-"):
+        args_list.insert(0, "tail")
+    parser = argparse.ArgumentParser(prog="danyapi.tools.trace", description="Read, summarise and replay a tool call trace")
+    parser.add_argument("command", nargs="?", default="tail", choices=("tail", "stats", "replay"))
     parser.add_argument("path", nargs="?", help="jsonl file, defaults to today's file")
     parser.add_argument("-n", "--tail", type=int, default=50, help="show the last N matching records, 0 for all")
     parser.add_argument("--event", help="filter by event, for example parse or output")
     parser.add_argument("--stage", help="filter by stage, for example raw or result")
     parser.add_argument("--provider", help="filter by provider")
-    args = parser.parse_args(argv)
-    records = read_trace(args.path, args.tail, args.event, args.stage, args.provider)
-    for record in records:
+    args = parser.parse_args(args_list)
+    if args.command == "stats":
+        print(format_stats(stats(read_trace(args.path, 0, provider=args.provider))))
+        return 0
+    if args.command == "replay":
+        summary = replay(read_trace(args.path, 0, provider=args.provider), args.provider)
+        print(f"matched {summary['matched']} mismatched {summary['mismatched']} errors {summary['errors']}")
+        for sample in summary["samples"]:
+            print(f"mismatch provider={sample['provider']} expected={sample['expected']} actual={sample['actual']}")
+        return 0 if summary["mismatched"] == 0 and summary["errors"] == 0 else 1
+    for record in read_trace(args.path, args.tail, args.event, args.stage, args.provider):
         print(format_record(record))
     return 0
 
