@@ -54,6 +54,10 @@ def _deepseek_error_detail(exc: DeepSeekError) -> str:
 
 def _handle_account_error(account: DeepSeekAccount, exc: Exception) -> None:
     code = getattr(exc, "biz_code", None)
+    client = getattr(account, "client", None)
+    record = getattr(client, "record_error", None)
+    if callable(record):
+        record(code)
     if code in DEEPSEEK_AUTH_ERROR_CODES:
         account.mark_broken()
         log.error("account #%d auth error %s: %s", account.index, code, exc)

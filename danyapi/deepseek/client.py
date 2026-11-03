@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import argparse
 import asyncio
 import contextlib
 import hashlib
+import importlib.util
 import logging
 import math
 import os
@@ -54,11 +56,58 @@ def new_device_id() -> str:
 DEFAULT_MIN_INTERVAL = 0.5
 MAX_MIN_INTERVAL = 30.0
 PACING_ENV = "DANYAPI_DEEPSEEK_MIN_INTERVAL"
+PROXY_ENV = "DANYAPI_DEEPSEEK_PROXIES"
+HTTP2_ENV = "DANYAPI_DEEPSEEK_HTTP2"
+PROXY_KEY_LEN = 12
+PROXY_KEY_MIN_LEN = 8
+HTTP2_AVAILABLE = importlib.util.find_spec("h2") is not None
+
+
+def _token_digest(token: str) -> bytes:
+    return hashlib.sha256(token.encode("utf-8", "replace")).digest()
+
+
+def _token_hex(token: str) -> str:
+    return _token_digest(token).hex()
 
 
 def device_id_for_token(token: str) -> str:
-    digest = hashlib.sha256(token.encode("utf-8", "replace")).digest()
-    return str(uuid.UUID(bytes=digest[:16], version=4))
+    return str(uuid.UUID(bytes=_token_digest(token)[:16], version=4))
+
+
+def token_fingerprint(token: str) -> str:
+    return _token_hex(token)[:PROXY_KEY_LEN]
+
+
+def proxies_from_env() -> dict[str, str]:
+    raw = os.environ.get(PROXY_ENV, "").strip()
+    if not raw:
+        return {}
+    proxies: dict[str, str] = {}
+    for item in raw.split(","):
+        key, separator, value = item.partition("=")
+        key = key.strip().lower()
+        value = value.strip()
+        if separator and len(key) >= PROXY_KEY_MIN_LEN and value:
+            proxies[key] = value
+    return proxies
+
+
+def proxy_for_token(token: str | None) -> str | None:
+    if not token:
+        return None
+    fingerprint = _token_hex(token)
+    for key, value in proxies_from_env().items():
+        if fingerprint.startswith(key):
+            return value
+    return None
+
+
+def http2_enabled() -> bool:
+    if not HTTP2_AVAILABLE:
+        return False
+    raw = os.environ.get(HTTP2_ENV, "1").strip().lower()
+    return raw not in ("0", "off", "false", "no")
 
 
 def min_interval_from_env() -> float:
@@ -104,6 +153,13 @@ class DeepSeekClient:
         self.device_id = device_id or (device_id_for_token(token) if token else new_device_id())
         self.min_interval = min_interval_from_env()
         self._last_call = 0.0
+        self.proxy = proxy_for_token(token)
+        self.requests_total = 0
+        self.errors_total = 0
+        self.sessions_created = 0
+        self.last_request_at: float | None = None
+        self.last_error_at: float | None = None
+        self.last_error_code: int | None = None
         headers = {
             "User-Agent": USER_AGENT,
             "Referer": "https://chat.deepseek.com/",
@@ -120,12 +176,34 @@ class DeepSeekClient:
             timeout=httpx.Timeout(timeout, read=max(float(timeout) * 5, 300.0)),
             follow_redirects=True,
             limits=httpx.Limits(max_keepalive_connections=20, keepalive_expiry=30.0),
+            proxy=self.proxy,
+            http2=http2_enabled(),
         )
 
     async def aclose(self) -> None:
         await self.http.aclose()
 
+    def record_error(self, code: int | None) -> None:
+        self.errors_total += 1
+        self.last_error_code = code
+        self.last_error_at = time.time()
+
+    def snapshot(self) -> dict:
+        return {
+            "device_id": self.device_id,
+            "proxy": bool(self.proxy),
+            "requests": self.requests_total,
+            "errors": self.errors_total,
+            "sessions_created": self.sessions_created,
+            "last_request_at": self.last_request_at,
+            "last_error_at": self.last_error_at,
+            "last_error_code": self.last_error_code,
+            "min_interval": self.min_interval,
+        }
+
     async def _pace(self) -> None:
+        self.requests_total += 1
+        self.last_request_at = time.time()
         if self.min_interval <= 0:
             return
         now = time.monotonic()
@@ -140,14 +218,17 @@ class DeepSeekClient:
         try:
             resp = await send(path, **kwargs)
         except httpx.HTTPError as exc:
+            self.record_error(-1)
             raise DeepSeekError(-1, f"http request failed: {_transport_detail(exc)}") from exc
         try:
             resp.raise_for_status()
         except httpx.HTTPStatusError as exc:
+            self.record_error(exc.response.status_code)
             raise DeepSeekError(exc.response.status_code, exc.response.text[:300]) from exc
         try:
             return resp.json()
         except ValueError as exc:
+            self.record_error(-1)
             raise DeepSeekError(-1, json_error or f"invalid JSON response from {path}: {resp.text[:300]}") from exc
 
     async def _post(self, path: str, json_body: dict | None = None) -> dict:
@@ -251,6 +332,7 @@ class DeepSeekClient:
         if not isinstance(raw, dict) or not raw.get("id"):
             raise DeepSeekError(-1, "no chat_session in response")
         session = DeepSeekSession(id=raw["id"], title=raw.get("title") or "")
+        self.sessions_created += 1
         log.info("deepseek create session success (%.0fms)", (time.monotonic() - started) * 1000)
         return session
 
@@ -393,3 +475,15 @@ class DeepSeekClient:
                 },
             )
         )
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="danyapi.deepseek.client", description="Print the proxy fingerprint for a DeepSeek token")
+    parser.add_argument("token", help="DeepSeek web token")
+    args = parser.parse_args(argv)
+    print(token_fingerprint(args.token))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

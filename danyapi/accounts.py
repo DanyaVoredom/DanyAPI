@@ -220,6 +220,16 @@ class DeepSeekAccount:
             self.broken_at = time.monotonic()
             log.warning("account #%d marked broken (invalid/expired token)", self.index)
 
+    def snapshot(self) -> dict[str, Any]:
+        data: dict[str, Any] = {"index": self.index, "label": self.label, "broken": self.broken}
+        snapshot = getattr(self.client, "snapshot", None)
+        if callable(snapshot):
+            try:
+                data.update(snapshot())
+            except Exception as exc:
+                log.debug("%s snapshot failed: %s", self.label, exc)
+        return data
+
     @property
     def label(self) -> str:
         return f"acct#{self.index}"
@@ -388,6 +398,17 @@ class AccountPool(Generic[AccountT]):
             "context_cache_size": self._contexts.max_size,
             "ttl_seconds": self._ttl,
         }
+
+    def snapshots(self) -> list[dict[str, Any]]:
+        result: list[dict[str, Any]] = []
+        for acct in self.accounts:
+            snapshot = getattr(acct, "snapshot", None)
+            if callable(snapshot):
+                try:
+                    result.append(snapshot())
+                except Exception as exc:
+                    log.debug("%s snapshot failed: %s", self.label, exc)
+        return result
 
     def flush(self) -> None:
         self._contexts.flush()

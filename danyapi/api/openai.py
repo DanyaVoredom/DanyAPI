@@ -481,12 +481,27 @@ async def metrics_endpoint() -> Response:
     return Response(metrics.render(extra), media_type="text/plain; version=0.0.4")
 
 
+def _account_details(provider: str, byok_mode: bool, byok_pools: dict[str, Any]) -> list[dict[str, Any]]:
+    pools = _byok_pools_for(provider, byok_pools) if byok_mode else [provider_pool(provider)]
+    details: list[dict[str, Any]] = []
+    for pool in pools:
+        snapshots = getattr(pool, "snapshots", None)
+        if not callable(snapshots):
+            continue
+        try:
+            details.extend(snapshots())
+        except Exception as exc:
+            _log.debug("%s account snapshots unavailable: %s", provider, exc, exc_info=True)
+    return details
+
+
 @app.get("/admin/state")
 async def admin_state(request: Request) -> dict:
     if not _is_admin(request):
         raise HTTPException(403, "admin token required")
     byok_mode = _byok_mode()
     providers: dict[str, Any] = {}
+    pools_state: dict[str, Any] = {}
     if byok_mode:
         pools_state = _byok_pools_state()
         for provider in BYOK_PROVIDERS:
@@ -499,6 +514,10 @@ async def admin_state(request: Request) -> dict:
                 "enabled": settings.provider_enabled(provider),
                 "models": len(provider_models(provider)),
             }
+    for provider in BYOK_PROVIDERS:
+        details = _account_details(provider, byok_mode, pools_state if byok_mode else {})
+        if details:
+            providers[provider]["accounts_detail"] = details
     return {
         "version": version_info.commit(),
         "uptime_seconds": round(time.time() - metrics.STARTED, 3),

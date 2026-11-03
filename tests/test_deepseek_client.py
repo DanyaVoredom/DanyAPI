@@ -10,13 +10,19 @@ from danyapi.deepseek.client import (
     BROWSER_HEADERS,
     CLIENT_HEADERS,
     DEFAULT_MIN_INTERVAL,
+    HTTP2_AVAILABLE,
     PACING_ENV,
+    PROXY_ENV,
     DeepSeekClient,
     DeepSeekError,
     DeepSeekSession,
     device_id_for_token,
+    http2_enabled,
     min_interval_from_env,
     new_device_id,
+    proxies_from_env,
+    proxy_for_token,
+    token_fingerprint,
 )
 
 
@@ -79,6 +85,61 @@ async def test_pacing_sleeps_between_calls():
         await client._pace()
     sleeper.assert_awaited()
     assert sleeper.await_args.args[0] > 0
+
+
+def test_token_fingerprint_is_stable():
+    first = token_fingerprint("abc")
+    assert first == token_fingerprint("abc")
+    assert first != token_fingerprint("other")
+    assert len(first) == 12
+
+
+def test_proxies_from_env_parsing(monkeypatch):
+    monkeypatch.setenv(PROXY_ENV, "abcdef12=http://p1, bad, 12345678=socks5://p2")
+    assert proxies_from_env() == {"abcdef12": "http://p1", "12345678": "socks5://p2"}
+    monkeypatch.setenv(PROXY_ENV, "")
+    assert proxies_from_env() == {}
+
+
+def test_proxy_for_token_matches_prefix(monkeypatch):
+    fingerprint = token_fingerprint("abc")
+    monkeypatch.setenv(PROXY_ENV, f"{fingerprint}=http://p1,deadbeef=http://p2")
+    assert proxy_for_token("abc") == "http://p1"
+    assert proxy_for_token("other") is None
+    assert proxy_for_token(None) is None
+
+
+def test_http2_toggle(monkeypatch):
+    monkeypatch.delenv("DANYAPI_DEEPSEEK_HTTP2", raising=False)
+    assert http2_enabled() == HTTP2_AVAILABLE
+    monkeypatch.setenv("DANYAPI_DEEPSEEK_HTTP2", "0")
+    assert http2_enabled() is False
+
+
+async def test_client_snapshot_counts_requests_and_errors():
+    client = DeepSeekClient(token="abc")
+    client.min_interval = 0.0
+    await client._pace()
+    client.record_error(40001)
+    snapshot = client.snapshot()
+    assert snapshot["requests"] == 1
+    assert snapshot["errors"] == 1
+    assert snapshot["last_error_code"] == 40001
+    assert snapshot["proxy"] is False
+    assert snapshot["device_id"] == device_id_for_token("abc")
+
+
+def test_account_and_pool_snapshots():
+    from danyapi.accounts import AccountPool, DeepSeekAccount
+
+    client = DeepSeekClient(token="abc")
+    account = DeepSeekAccount(0, client)
+    snapshot = account.snapshot()
+    assert snapshot["index"] == 0
+    assert snapshot["broken"] is False
+    assert snapshot["requests"] == 0
+    pool = AccountPool([account])
+    assert pool.snapshots() == [snapshot]
 
 
 async def test_device_id_override_wins():

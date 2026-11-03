@@ -68,6 +68,8 @@ _NON_CREDENTIAL_ENV_NAMES = frozenset(
         "DANYAPI_MCP_SEARCH_ENABLED",
         "DANYAPI_MCP_ITERATIONS",
         "DANYAPI_DEEPSEEK_MIN_INTERVAL",
+        "DANYAPI_DEEPSEEK_PROXIES",
+        "DANYAPI_DEEPSEEK_HTTP2",
         "TOOL_CAPTURE_ON",
         "DANYAPI_TOOL_TRACE",
         "DANYAPI_TOOL_TRACE_DIR",
@@ -254,6 +256,8 @@ class Settings:
         self.mcp_search_enabled = _env_on("DANYAPI_MCP_SEARCH_ENABLED", "")
         self.mcp_iterations = _env_int("DANYAPI_MCP_ITERATIONS", 8, MIN_MCP_ITERATIONS, MAX_MCP_ITERATIONS)
         self.deepseek_min_interval = _env_float("DANYAPI_DEEPSEEK_MIN_INTERVAL", 0.5, minimum=0.0)
+        self.deepseek_proxies = _env_str("DANYAPI_DEEPSEEK_PROXIES")
+        self.deepseek_http2 = _env_on("DANYAPI_DEEPSEEK_HTTP2", "1")
         self.capture_enabled = _env_on("TOOL_CAPTURE_ON", "")
         self.tool_trace = _env_str("DANYAPI_TOOL_TRACE")
         self.tool_trace_dir = _env_str("DANYAPI_TOOL_TRACE_DIR")

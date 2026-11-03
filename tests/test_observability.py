@@ -40,6 +40,20 @@ def test_admin_state_requires_token():
     assert isinstance(data["errors"], list)
 
 
+def test_admin_state_includes_account_details(monkeypatch):
+    from unittest.mock import MagicMock
+
+    pool = MagicMock()
+    pool.stats.return_value = {"accounts": 1, "healthy": 1, "broken": 0}
+    pool.snapshots.return_value = [{"index": 0, "broken": False, "requests": 3, "errors": 0}]
+    monkeypatch.setattr(app.state, "byok", False, raising=False)
+    monkeypatch.setattr(app.state, "pool", pool, raising=False)
+    client = TestClient(app)
+    data = client.get("/admin/state", headers=_admin_headers()).json()
+    client.close()
+    assert data["providers"]["deepseek"]["accounts_detail"] == [{"index": 0, "broken": False, "requests": 3, "errors": 0}]
+
+
 def test_admin_health_reports_version_and_capture():
     client = TestClient(app)
     public = client.get("/health").json()
