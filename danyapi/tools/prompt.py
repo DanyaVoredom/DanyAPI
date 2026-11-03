@@ -396,7 +396,7 @@ _BLOCK_TAG_START_RE = re.compile(
 
 
 def _neutralize_block_tags(text: str) -> str:
-    return _BLOCK_TAG_START_RE.sub("<", text)
+    return _BLOCK_TAG_START_RE.sub("&" + "lt;", text)
 
 
 MAX_FINGERPRINT_CHARS = 256

@@ -1,8 +1,10 @@
 import json
+import os
 from pathlib import Path
 
 import pytest
 
+from danyapi.request_context import set_request_id
 from danyapi.tools import trace
 from danyapi.tools.common import ToolCall
 
@@ -351,23 +353,27 @@ def test_stats_summary(monkeypatch, tmp_path):
     calls = [ToolCall.create("read", {"path": "a"})]
     trace.capture_parse("prov", "raw", (calls, "tail"))
     trace.capture_parse("prov", "junk", None, error="unrecognized")
+    trace.capture_parse("prov", "<tool_calls>", None, error="unrecognized")
     trace.capture_fix("prov", [("1", "reed")], [("1", "read")])
     trace.capture_trim("prov", "calls", 1, 3)
     trace.capture_prompt("prov", [{"role": "user"}], [], None, "hi", True)
     summary = trace.stats(trace.read_trace(trace.target_paths()[0], 0))
-    assert summary["raw"] == 2
-    assert summary["parsed"] == 2
-    assert summary["unparsed"] == 1
+    assert summary["raw"] == 3
+    assert summary["parsed"] == 3
+    assert summary["unparsed"] == 2
+    assert summary["unparsed_text"] == 1
+    assert summary["unparsed_suspicious"] == 1
     assert summary["calls"] == 1
     assert summary["fix"] == 1
     assert summary["renamed"] == 1
     assert summary["trim"] == 1
     assert summary["trimmed"] == 2
     assert summary["prompts"] == 1
-    assert summary["providers"]["prov"]["raw"] == 2
+    assert summary["providers"]["prov"]["raw"] == 3
     text = trace.format_stats(summary)
-    assert "unparsed 1" in text
-    assert "prov: raw=2" in text
+    assert "unparsed 2" in text
+    assert "unparsed text 1 suspicious 1" in text
+    assert "prov: raw=3" in text
 
 
 def test_replay_matches_and_mismatches(monkeypatch, tmp_path):
@@ -435,3 +441,52 @@ def test_fixture_stats_replay_and_dump(tmp_path):
 def test_cli_fixtures(tmp_path, capsys):
     assert trace.main(["fixtures", str(FIXTURE), "--out", str(tmp_path / "out")]) == 0
     assert "wrote 1 fixtures" in capsys.readouterr().out
+
+
+def test_dedupe_uses_full_content(monkeypatch, tmp_path):
+    _enable(monkeypatch, tmp_path)
+    head = "\n".join(f"line {index}" for index in range(12))
+    first = head + "\ntail one"
+    second = head + "\ntail two"
+    messages = [
+        {"role": "tool", "tool_call_id": "a", "content": first},
+        {"role": "tool", "tool_call_id": "a", "content": second},
+    ]
+    trace.capture_tool_results(messages)
+    assert len(_read_events()) == 2
+
+
+def test_event_size_limit_keeps_context(monkeypatch, tmp_path):
+    _enable(monkeypatch, tmp_path)
+    trace.bind_session("sess-big")
+    set_request_id("rid-big")
+    try:
+        trace._emit("probe", "big", "prov", {"blob": "z" * (trace.MAX_EVENT_BYTES + 100)})
+    finally:
+        set_request_id("")
+        trace.bind_session("")
+    event = _read_events()[-1]
+    assert event["data"]["error"] == "event too large"
+    assert event["session"] == "sess-big"
+    assert event["request_id"] == "rid-big"
+    assert event["data"]["bytes"] > trace.MAX_EVENT_BYTES
+
+
+@pytest.mark.skipif(os.name == "nt", reason="posix permissions")
+def test_trace_permissions(monkeypatch, tmp_path):
+    base = tmp_path / "nested" / "trace"
+    monkeypatch.setenv(trace.CAPTURE_ENV, "1")
+    monkeypatch.setenv(trace.TRACE_ENV, "1")
+    monkeypatch.setenv(trace.TRACE_DIR_ENV, str(base))
+    trace.capture_parse("prov", "text", None)
+    jsonl, text = trace.target_paths()
+    assert jsonl.parent.stat().st_mode & 0o777 == 0o700
+    assert jsonl.stat().st_mode & 0o777 == 0o600
+    assert text.stat().st_mode & 0o777 == 0o600
+
+
+def test_replay_strict_compares_arguments():
+    records = trace.read_trace(FIXTURE, 0)
+    assert trace.replay(records, strict=True)["mismatched"] == 0
+    records[1]["data"]["calls"] = [{"id": "", "name": "read", "arguments": '{"path": "b.txt"}'}]
+    assert trace.replay(records, strict=True)["mismatched"] == 1

@@ -45,6 +45,7 @@ _KV_RE = re.compile(
 )
 _B64_RE = re.compile(r"[A-Za-z0-9+/]{200,}={0,2}")
 _DATA_URI_RE = re.compile(r"data:[a-zA-Z0-9.+-]+/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+")
+_UNPARSED_MARKER_RE = re.compile(r"(?i)(?:dsml|\uff5c|<\s*/?\s*(?:tool_calls?|invoke|parameter|function_calls?|tool_result)\b)")
 
 logger = logging.getLogger(__name__)
 
@@ -171,13 +172,24 @@ def _rotate(path: Path) -> None:
 
 
 def _write(path: Path, payload: str) -> None:
+    flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    if nofollow:
+        flags |= nofollow
     try:
-        with path.open("a", encoding="utf-8") as handle:
-            handle.write(payload)
-        if os.name != "nt":
-            os.chmod(path, 0o600)
+        fd = os.open(path, flags, 0o600)
     except OSError:
         return
+    try:
+        with os.fdopen(fd, "a", encoding="utf-8") as handle:
+            handle.write(payload)
+    except OSError:
+        return
+    if os.name != "nt":
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
 
 
 def _cleanup(base: Path) -> None:
@@ -217,7 +229,7 @@ def _emit(event: str, stage: str, provider: str, data: dict[str, Any], mode: str
         line = json.dumps(record, ensure_ascii=False, default=str)
     except (TypeError, ValueError, RecursionError):
         line = json.dumps({"ts": record["ts"], "event": event, "stage": stage, "provider": provider, "data": {"error": "unserializable"}})
-    if len(line) > MAX_EVENT_BYTES:
+    if len(line.encode("utf-8")) > MAX_EVENT_BYTES:
         line = json.dumps(
             {
                 "ts": record["ts"],
@@ -225,7 +237,9 @@ def _emit(event: str, stage: str, provider: str, data: dict[str, Any], mode: str
                 "stage": stage,
                 "provider": provider,
                 "pid": record["pid"],
-                "data": {"error": "event too large", "bytes": len(line)},
+                "session": record["session"],
+                "request_id": record["request_id"],
+                "data": {"error": "event too large", "bytes": len(line.encode("utf-8"))},
             }
         )
     if mode == "stderr":
@@ -237,10 +251,11 @@ def _emit(event: str, stage: str, provider: str, data: dict[str, Any], mode: str
         return
     with _write_lock:
         jsonl, text = target_paths()
-        try:
-            jsonl.parent.mkdir(parents=True, exist_ok=True)
-        except OSError:
-            return
+        if not jsonl.parent.exists():
+            try:
+                jsonl.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            except OSError:
+                return
         _cleanup(jsonl.parent)
         _rotate(jsonl)
         _rotate(text)
@@ -382,6 +397,19 @@ def _message_field(msg: Any, key: str) -> Any:
     return getattr(msg, key, None)
 
 
+def _content_digest(value: Any) -> str:
+    if isinstance(value, str):
+        text = value
+    else:
+        try:
+            text = json.dumps(value, ensure_ascii=False, default=str)
+        except (TypeError, ValueError, RecursionError):
+            text = str(value)
+    masked = mask_secrets(text)
+    digest = hashlib.blake2b(masked.encode("utf-8", "replace"), digest_size=16).hexdigest()
+    return f"{len(masked)}:{digest}"
+
+
 def capture_tool_results(messages: Any, provider: str = "client") -> None:
     mode = trace_mode()
     if mode is None or not messages:
@@ -398,7 +426,7 @@ def capture_tool_results(messages: Any, provider: str = "client") -> None:
                 name = known.get("name") or ""
         content = _message_field(msg, "content")
         text = truncate_preview(content)
-        digest = hashlib.blake2b(text.encode("utf-8", "replace"), digest_size=16).hexdigest()
+        digest = _content_digest(content)
         if _result_seen((str(call_id), str(name), digest)):
             continue
         _emit("output", "result", provider, {"call_id": call_id, "name": name, "text": text}, mode)
@@ -465,6 +493,8 @@ def stats(records: list[dict[str, Any]]) -> dict[str, Any]:
         "raw": 0,
         "parsed": 0,
         "unparsed": 0,
+        "unparsed_text": 0,
+        "unparsed_suspicious": 0,
         "calls": 0,
         "fix": 0,
         "renamed": 0,
@@ -484,7 +514,7 @@ def stats(records: list[dict[str, Any]]) -> dict[str, Any]:
         provider = str(record.get("provider") or "")
         bucket = providers.setdefault(
             provider,
-            {"raw": 0, "parsed": 0, "unparsed": 0, "calls": 0, "fix": 0, "trim": 0, "outputs": 0},
+            {"raw": 0, "parsed": 0, "unparsed": 0, "unparsed_text": 0, "unparsed_suspicious": 0, "calls": 0, "fix": 0, "trim": 0, "outputs": 0},
         )
         if event == "parse" and stage == "raw":
             summary["raw"] += 1
@@ -499,6 +529,10 @@ def stats(records: list[dict[str, Any]]) -> dict[str, Any]:
         elif event == "parse" and stage == "unparsed":
             summary["unparsed"] += 1
             bucket["unparsed"] += 1
+            text = data.get("raw") or data.get("text") or ""
+            kind = "unparsed_suspicious" if isinstance(text, str) and _UNPARSED_MARKER_RE.search(text) else "unparsed_text"
+            summary[kind] += 1
+            bucket[kind] += 1
         elif event == "fix":
             summary["fix"] += 1
             bucket["fix"] += 1
@@ -522,6 +556,7 @@ def stats(records: list[dict[str, Any]]) -> dict[str, Any]:
 def format_stats(summary: dict[str, Any]) -> str:
     lines = [
         f"events {summary.get('events', 0)} raw {summary.get('raw', 0)} parsed {summary.get('parsed', 0)} unparsed {summary.get('unparsed', 0)}",
+        f"unparsed text {summary.get('unparsed_text', 0)} suspicious {summary.get('unparsed_suspicious', 0)}",
         f"calls {summary.get('calls', 0)} fix {summary.get('fix', 0)} renamed {summary.get('renamed', 0)} dropped {summary.get('dropped', 0)}",
         f"trim {summary.get('trim', 0)} trimmed {summary.get('trimmed', 0)} outputs {summary.get('outputs', 0)} prompts {summary.get('prompts', 0)}",
     ]
@@ -531,11 +566,14 @@ def format_stats(summary: dict[str, Any]) -> str:
             if not isinstance(counts, dict):
                 continue
             lines.append(
-                "{name}: raw={raw} parsed={parsed} unparsed={unparsed} calls={calls} fix={fix} trim={trim} outputs={outputs}".format(
+                "{name}: raw={raw} parsed={parsed} unparsed={unparsed} text={utext} "
+                "suspicious={ususp} calls={calls} fix={fix} trim={trim} outputs={outputs}".format(
                     name=provider or "-",
                     raw=counts.get("raw", 0),
                     parsed=counts.get("parsed", 0),
                     unparsed=counts.get("unparsed", 0),
+                    utext=counts.get("unparsed_text", 0),
+                    ususp=counts.get("unparsed_suspicious", 0),
                     calls=counts.get("calls", 0),
                     fix=counts.get("fix", 0),
                     trim=counts.get("trim", 0),
@@ -545,7 +583,22 @@ def format_stats(summary: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def replay(records: list[dict[str, Any]], provider: str | None = None) -> dict[str, Any]:
+def _replay_signature(items: Any, strict: bool) -> list[Any]:
+    signature: list[Any] = []
+    if not isinstance(items, list):
+        return signature
+    for item in items:
+        if isinstance(item, dict):
+            name = str(item.get("name") or "")
+            arguments = str(item.get("arguments") or "")
+        else:
+            name = str(getattr(item, "name", ""))
+            arguments = str(getattr(item, "arguments", ""))
+        signature.append((name, arguments) if strict else name)
+    return signature
+
+
+def replay(records: list[dict[str, Any]], provider: str | None = None, strict: bool = False) -> dict[str, Any]:
     from .callparse import parse_tool_calls
 
     matched = 0
@@ -569,15 +622,19 @@ def replay(records: list[dict[str, Any]], provider: str | None = None) -> dict[s
             parsed: dict[str, Any] = parsed_data if isinstance(parsed_data, dict) else {}
             text = raw.get("raw") or raw.get("text") or ""
             expected_calls = parsed.get("calls")
-            expected = [str(item.get("name")) for item in expected_calls if isinstance(item, dict)] if isinstance(expected_calls, list) else []
+            expected = _replay_signature(expected_calls, strict)
             try:
                 result = parse_tool_calls(str(text), provider="replay")
             except Exception:
                 errors += 1
                 pending = None
                 continue
-            actual = [call.name for call in result[0]] if result is not None else []
-            if actual == expected:
+            actual_calls = result[0] if result is not None else []
+            actual = _replay_signature(actual_calls, strict)
+            wrapper_ok = True
+            if strict:
+                wrapper_ok = str(result[1] if result is not None else "") == str(parsed.get("wrapper") or "")
+            if actual == expected and wrapper_ok:
                 matched += 1
             else:
                 mismatched += 1
@@ -626,13 +683,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--event", help="filter by event, for example parse or output")
     parser.add_argument("--stage", help="filter by stage, for example raw or result")
     parser.add_argument("--provider", help="filter by provider")
+    parser.add_argument("--strict", action="store_true", help="also compare arguments and the wrapper text")
     parser.add_argument("--out", default="trace-fixtures", help="output directory for the fixtures command")
     args = parser.parse_args(args_list)
     if args.command == "stats":
         print(format_stats(stats(read_trace(args.path, 0, provider=args.provider))))
         return 0
     if args.command == "replay":
-        summary = replay(read_trace(args.path, 0, provider=args.provider), args.provider)
+        summary = replay(read_trace(args.path, 0, provider=args.provider), args.provider, strict=args.strict)
         print(f"matched {summary['matched']} mismatched {summary['mismatched']} errors {summary['errors']}")
         for sample in summary["samples"]:
             print(f"mismatch provider={sample['provider']} expected={sample['expected']} actual={sample['actual']}")
