@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 
@@ -408,3 +409,29 @@ def test_cli_stats_and_replay(monkeypatch, tmp_path, capsys):
     assert "parsed 1" in capsys.readouterr().out
     assert trace.main(["replay", str(jsonl)]) == 0
     assert "matched 1" in capsys.readouterr().out
+
+
+FIXTURE = Path(__file__).parent / "fixtures" / "trace" / "sample.jsonl"
+
+
+def test_fixture_stats_replay_and_dump(tmp_path):
+    records = trace.read_trace(FIXTURE, 0)
+    summary = trace.stats(records)
+    assert summary["raw"] == 1
+    assert summary["parsed"] == 1
+    assert summary["calls"] == 1
+    assert summary["outputs"] == 1
+    assert summary["providers"]["fixture"]["raw"] == 1
+    result = trace.replay(records)
+    assert result["matched"] == 1
+    assert result["mismatched"] == 0
+    out = tmp_path / "fixtures"
+    assert trace.dump_fixtures(records, out) == 1
+    dumped = list(out.iterdir())
+    assert len(dumped) == 1
+    assert "read" in dumped[0].read_text(encoding="utf-8")
+
+
+def test_cli_fixtures(tmp_path, capsys):
+    assert trace.main(["fixtures", str(FIXTURE), "--out", str(tmp_path / "out")]) == 0
+    assert "wrote 1 fixtures" in capsys.readouterr().out

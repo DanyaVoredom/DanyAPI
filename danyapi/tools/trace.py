@@ -590,17 +590,43 @@ def replay(records: list[dict[str, Any]], provider: str | None = None) -> dict[s
     return {"matched": matched, "mismatched": mismatched, "errors": errors, "samples": samples}
 
 
+def dump_fixtures(records: list[dict[str, Any]], out_dir: Path | str) -> int:
+    target = Path(out_dir)
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return 0
+    written = 0
+    for index, record in enumerate(records):
+        if record.get("event") != "parse" or record.get("stage") != "raw":
+            continue
+        raw_data = record.get("data")
+        data: dict[str, Any] = raw_data if isinstance(raw_data, dict) else {}
+        text = data.get("raw") or data.get("text")
+        if not isinstance(text, str) or not text:
+            continue
+        provider = str(record.get("provider") or "trace").replace("/", "_")
+        name = f"{provider}-{index:03d}.txt"
+        try:
+            (target / name).write_text(text, encoding="utf-8")
+        except OSError:
+            continue
+        written += 1
+    return written
+
+
 def main(argv: list[str] | None = None) -> int:
     args_list = list(sys.argv[1:] if argv is None else argv)
-    if args_list and args_list[0] not in ("tail", "stats", "replay") and not args_list[0].startswith("-"):
+    if args_list and args_list[0] not in ("tail", "stats", "replay", "fixtures") and not args_list[0].startswith("-"):
         args_list.insert(0, "tail")
-    parser = argparse.ArgumentParser(prog="danyapi.tools.trace", description="Read, summarise and replay a tool call trace")
-    parser.add_argument("command", nargs="?", default="tail", choices=("tail", "stats", "replay"))
+    parser = argparse.ArgumentParser(prog="danyapi.tools.trace", description="Read, summarise, replay and export a tool call trace")
+    parser.add_argument("command", nargs="?", default="tail", choices=("tail", "stats", "replay", "fixtures"))
     parser.add_argument("path", nargs="?", help="jsonl file, defaults to today's file")
     parser.add_argument("-n", "--tail", type=int, default=50, help="show the last N matching records, 0 for all")
     parser.add_argument("--event", help="filter by event, for example parse or output")
     parser.add_argument("--stage", help="filter by stage, for example raw or result")
     parser.add_argument("--provider", help="filter by provider")
+    parser.add_argument("--out", default="trace-fixtures", help="output directory for the fixtures command")
     args = parser.parse_args(args_list)
     if args.command == "stats":
         print(format_stats(stats(read_trace(args.path, 0, provider=args.provider))))
@@ -611,6 +637,10 @@ def main(argv: list[str] | None = None) -> int:
         for sample in summary["samples"]:
             print(f"mismatch provider={sample['provider']} expected={sample['expected']} actual={sample['actual']}")
         return 0 if summary["mismatched"] == 0 and summary["errors"] == 0 else 1
+    if args.command == "fixtures":
+        written = dump_fixtures(read_trace(args.path, 0, provider=args.provider), args.out)
+        print(f"wrote {written} fixtures to {args.out}")
+        return 0 if written else 1
     for record in read_trace(args.path, args.tail, args.event, args.stage, args.provider):
         print(format_record(record))
     return 0

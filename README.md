@@ -18,7 +18,7 @@ OpenAI compatible HTTP API built on Python + FastAPI. Instead of the paid APIs i
 - `POST /v1/tokens`: environment token check, needs `DANYAPI_ADMIN_TOKEN`, see the configuration table
 - `GET /v1/models` and `GET /v1/models/{model_id}`
 - `GET /v1/usage`
-- `GET /health`
+- `GET /health`, `GET /metrics` and `GET /admin/state`
 - `GET /`: dashboard, and `GET /docs/`: the documentation site
 
 ## Install & Upgrade
@@ -248,6 +248,21 @@ Send `"mcp": true` in a `POST /v1/chat/completions` body to run the loop for tha
 A round works like this: the request goes to the provider as usual, tools included; if the answer carries `tool_calls`, the server executes each call against the MCP server that owns the tool, appends the results as `role: tool` messages and asks the provider again; a plain answer ends the loop. A tool that fails or does not exist returns its error text as the tool result, so the model can recover instead of the request failing. When the iteration limit is hit mid-loop the last model message is returned with a note naming the limit.
 
 In BYOK mode the loop works the same: the `"mcp"` flag travels in the request body, the model requests authenticate with the caller's own key from the `Authorization` header, and every iteration draws from that caller's pool. MCP servers themselves are a host resource: they are read from `MCP_SERVERS` in the server's `.env` and executed on the server, a request cannot register its own. Keep that in mind before enabling `MCP_SERVERS` on a server exposed to callers you do not trust, because every caller would be able to trigger host-side tool execution; the built-in `web_search` is the safer one to expose.
+
+## Observability
+
+`GET /health` stays minimal for anonymous callers and returns provider pools, usage, version, uptime and the capture state when `DANYAPI_ADMIN_TOKEN` is presented. `GET /metrics` exposes request counters, request duration summary, uptime and the capture state in Prometheus text format. `GET /admin/state` returns the pool state per provider, usage totals, the capture state and the last logged errors, and also needs the admin token.
+
+The tool call trace is written only when `TOOL_CAPTURE_ON=1`. Files land in `DANYAPI_TOOL_TRACE_DIR`, are created with mode 600, rotate at 8 MB with three backups and older files are pruned after 7 days. Read them with:
+
+```bash
+python -m danyapi.tools.trace tail /var/log/danyapi-tool-trace/tool-trace-20260101.jsonl
+python -m danyapi.tools.trace stats
+python -m danyapi.tools.trace replay
+python -m danyapi.tools.trace fixtures --out ./trace-fixtures
+```
+
+`stats` reports unparsed replies, applied fixes and trimmed calls per provider. `replay` reruns the current parser over the recorded raw replies and reports mismatches, which catches parser regressions on real traffic. `fixtures` writes the raw replies as text files that can be added to the test suite.
 
 ## Models
 
