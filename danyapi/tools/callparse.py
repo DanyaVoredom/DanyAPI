@@ -1183,13 +1183,18 @@ def _clean_call(call: ToolCall) -> ToolCall:
     return ToolCall(call.id, call.name, cleaned)
 
 
+def _malformed_invoke_attrs(attrs: str) -> bool:
+    stripped = attrs.lstrip()
+    return stripped.startswith(('"', "'", "="))
+
+
 def _parse_dsml_lax_tool_calls(text: str, tool_schemas: dict[str, dict[str, Any]] | None = None) -> tuple[list[ToolCall], str] | None:
     if _DSML_LAX_TAG.search(text) is None:
         return None
     block_match = _find_dsml_lax_block(text)
     block = block_match.body if block_match is not None else text
     opens = list(_DSML_LAX_OPENANY.finditer(block))
-    invokes = [o for o in opens if o.group("tagname").strip().lower() not in _DSML_LAX_SKIP_TAGS]
+    invokes = [o for o in opens if o.group("tagname").strip().lower() not in _DSML_LAX_SKIP_TAGS and not _malformed_invoke_attrs(o.group("attrs"))]
     params = list(_iter_dsml_lax_parameters(block))
     calls: list[ToolCall] = []
     for index, invoke in enumerate(invokes):

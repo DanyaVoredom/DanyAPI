@@ -28,6 +28,7 @@ MAX_FILE_BYTES = 8 * 1024 * 1024
 MAX_BACKUPS = 3
 MAX_EVENT_BYTES = 64 * 1024
 MAX_RAW_CHARS = 32 * 1024
+MAX_SCHEMA_CHARS = 16 * 1024
 REGISTRY_MAX = 1024
 RESULT_CACHE_MAX = 4096
 RETENTION_DAYS = 7
@@ -305,6 +306,22 @@ def _call_field(call: Any, key: str) -> Any:
     return getattr(call, key, None)
 
 
+def _schema_map(tool_schemas: Any) -> dict[str, Any] | None:
+    if not isinstance(tool_schemas, dict) or not tool_schemas:
+        return None
+    try:
+        encoded = json.dumps(tool_schemas, ensure_ascii=False, default=str)
+    except (TypeError, ValueError, RecursionError):
+        return None
+    if len(encoded) > MAX_SCHEMA_CHARS:
+        return None
+    try:
+        decoded = json.loads(encoded)
+    except ValueError:
+        return None
+    return decoded if isinstance(decoded, dict) else None
+
+
 def capture_parse(provider: str, raw: str, parsed: Any, tool_schemas: Any = None, error: str | None = None) -> None:
     mode = trace_mode()
     if mode is None:
@@ -322,7 +339,13 @@ def capture_parse(provider: str, raw: str, parsed: Any, tool_schemas: Any = None
         "parse",
         "raw",
         provider,
-        {"chars": len(raw or ""), "schemas": schemas, "text": truncate_preview(raw), "raw": mask_secrets(raw or "")[:MAX_RAW_CHARS]},
+        {
+            "chars": len(raw or ""),
+            "schemas": schemas,
+            "schema_map": _schema_map(tool_schemas),
+            "text": truncate_preview(raw),
+            "raw": mask_secrets(raw or "")[:MAX_RAW_CHARS],
+        },
         mode,
     )
     entries: list[dict[str, Any]] = []
@@ -629,8 +652,9 @@ def replay(records: list[dict[str, Any]], provider: str | None = None, strict: b
                 continue
             expected_calls = parsed.get("calls")
             expected = _replay_signature(expected_calls, strict)
+            schemas = raw.get("schema_map")
             try:
-                result = parse_tool_calls(str(text), provider="replay")
+                result = parse_tool_calls(str(text), schemas if isinstance(schemas, dict) else None, provider="replay")
             except Exception:
                 errors += 1
                 pending = None

@@ -504,3 +504,23 @@ def test_replay_skips_truncated_and_dropped_raw():
     skipped = trace.replay(broken)
     assert skipped["skipped"] == 1
     assert skipped["errors"] == 0
+
+
+def test_capture_parse_stores_schema_map(monkeypatch, tmp_path):
+    _enable(monkeypatch, tmp_path)
+    schemas = {"read": {"path": "string"}}
+    trace.capture_parse("prov", "text", None, schemas)
+    assert _read_events()[0]["data"]["schema_map"] == schemas
+
+
+def test_replay_uses_recorded_schema_map(monkeypatch, tmp_path):
+    from danyapi.tools import parse_tool_calls
+
+    _enable(monkeypatch, tmp_path)
+    p = "\uff5c\uff5c"
+    text = f'<{p}DSML{p} calls>\n<parameter name="command">ls</parameter>\n</invoke>\n</{p}DSML{p} calls>'
+    schemas = {"run_shell": {"command": "string"}}
+    assert parse_tool_calls(text, schemas, provider="prov") is not None
+    result = trace.replay(trace.read_trace(trace.target_paths()[0], 0))
+    assert result["matched"] == 1
+    assert result["mismatched"] == 0

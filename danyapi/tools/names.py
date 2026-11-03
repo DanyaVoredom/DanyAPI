@@ -800,6 +800,18 @@ def _unwrap_argument_wrappers(
     return parsed, unwrapped
 
 
+_MALFORMED_PARAM_CHARS = frozenset("\"'<>=")
+
+
+def _malformed_param_key(key: str) -> bool:
+    if not key:
+        return False
+    if any(char in key for char in _MALFORMED_PARAM_CHARS):
+        return True
+    low = key.strip().lower()
+    return low.startswith(("invoke ", "invoke=", "parameter ", "parameter="))
+
+
 def fix_tool_calls(
     calls: list[ToolCall],
     tool_schemas: dict[str, dict[str, Any]] | None,
@@ -871,6 +883,10 @@ def fix_tool_calls(
         for key, value in parsed.items():
             resolved_key, how = _resolve_arg_key(key, known_props, param_aliases)
             if resolved_key is None:
+                if apply_fixes and _malformed_param_key(key):
+                    fixes.append({"call_id": call.id, "kind": "drop_malformed", "param": key})
+                    warnings.append({"call_id": call.id, "kind": "malformed_param", "param": key})
+                    continue
                 unknowns.append(key)
                 rebuilt[key] = value
                 continue
