@@ -1,7 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 import contextlib
+import hashlib
 import logging
+import math
+import os
+import random
 import time
 import uuid
 from collections.abc import AsyncIterator
@@ -23,6 +28,16 @@ CLIENT_HEADERS = {
 
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 
+BROWSER_HEADERS = {
+    "Accept-Language": "en-US,en;q=0.9",
+    "sec-ch-ua": '"Chromium";v="126", "Google Chrome";v="126", "Not-A.Brand";v="99"',
+    "sec-ch-ua-mobile": "?0",
+    "sec-ch-ua-platform": '"Windows"',
+    "sec-fetch-dest": "empty",
+    "sec-fetch-mode": "cors",
+    "sec-fetch-site": "same-origin",
+}
+
 SETTINGS_PATH = "/api/v0/client/settings"
 SETTINGS_SCOPE_MAIN = "main"
 SETTINGS_SCOPE_MODEL = "model"
@@ -34,6 +49,29 @@ TRANSPORT_ERROR_CODE = -1
 
 def new_device_id() -> str:
     return str(uuid.uuid4())
+
+
+DEFAULT_MIN_INTERVAL = 0.5
+MAX_MIN_INTERVAL = 30.0
+PACING_ENV = "DANYAPI_DEEPSEEK_MIN_INTERVAL"
+
+
+def device_id_for_token(token: str) -> str:
+    digest = hashlib.sha256(token.encode("utf-8", "replace")).digest()
+    return str(uuid.UUID(bytes=digest[:16], version=4))
+
+
+def min_interval_from_env() -> float:
+    raw = os.environ.get(PACING_ENV, "").strip()
+    if not raw:
+        return DEFAULT_MIN_INTERVAL
+    try:
+        value = float(raw)
+    except ValueError:
+        return DEFAULT_MIN_INTERVAL
+    if not math.isfinite(value):
+        return DEFAULT_MIN_INTERVAL
+    return max(0.0, min(value, MAX_MIN_INTERVAL))
 
 
 def _transport_detail(exc: BaseException) -> str:
@@ -63,12 +101,15 @@ class DeepSeekClient:
         device_id: str | None = None,
         timeout: float = 60.0,
     ) -> None:
-        self.device_id = device_id or new_device_id()
+        self.device_id = device_id or (device_id_for_token(token) if token else new_device_id())
+        self.min_interval = min_interval_from_env()
+        self._last_call = 0.0
         headers = {
             "User-Agent": USER_AGENT,
             "Referer": "https://chat.deepseek.com/",
             "Origin": "https://chat.deepseek.com",
             "Accept": "*/*",
+            **BROWSER_HEADERS,
             **CLIENT_HEADERS,
         }
         if token:
@@ -84,7 +125,17 @@ class DeepSeekClient:
     async def aclose(self) -> None:
         await self.http.aclose()
 
+    async def _pace(self) -> None:
+        if self.min_interval <= 0:
+            return
+        now = time.monotonic()
+        delay = self._last_call + self.min_interval - now
+        if delay > 0:
+            await asyncio.sleep(delay + random.uniform(0, self.min_interval * 0.3))
+        self._last_call = time.monotonic()
+
     async def _request_json(self, method: str, path: str, json_error: str | None = None, **kwargs) -> dict:
+        await self._pace()
         send = self.http.post if method == "POST" else self.http.get
         try:
             resp = await send(path, **kwargs)
@@ -328,6 +379,7 @@ class DeepSeekClient:
         headers = {"Accept": "text/event-stream"}
         if pow_headers:
             headers.update(pow_headers)
+        await self._pace()
         req = self.http.build_request("POST", "/api/v0/chat/completion", json=body, headers=headers)
         return await self.http.send(req, stream=True)
 

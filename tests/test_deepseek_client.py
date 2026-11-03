@@ -1,15 +1,21 @@
+import time
 import uuid
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
 
 from danyapi.deepseek.client import (
+    BROWSER_HEADERS,
     CLIENT_HEADERS,
+    DEFAULT_MIN_INTERVAL,
+    PACING_ENV,
     DeepSeekClient,
     DeepSeekError,
     DeepSeekSession,
+    device_id_for_token,
+    min_interval_from_env,
     new_device_id,
 )
 
@@ -33,6 +39,57 @@ def make_client():
 async def test_new_device_id_is_uuid():
     value = new_device_id()
     assert str(uuid.UUID(value)) == value
+
+
+async def test_device_id_is_stable_per_token():
+    first = DeepSeekClient(token="abc")
+    second = DeepSeekClient(token="abc")
+    other = DeepSeekClient(token="other")
+    assert first.device_id == second.device_id == device_id_for_token("abc")
+    assert other.device_id != first.device_id
+    assert uuid.UUID(first.device_id).version == 4
+
+
+def test_min_interval_from_env(monkeypatch):
+    monkeypatch.delenv(PACING_ENV, raising=False)
+    assert min_interval_from_env() == DEFAULT_MIN_INTERVAL
+    monkeypatch.setenv(PACING_ENV, "0")
+    assert min_interval_from_env() == 0.0
+    monkeypatch.setenv(PACING_ENV, "999")
+    assert min_interval_from_env() == 30.0
+    monkeypatch.setenv(PACING_ENV, "bogus")
+    assert min_interval_from_env() == DEFAULT_MIN_INTERVAL
+    monkeypatch.setenv(PACING_ENV, "nan")
+    assert min_interval_from_env() == DEFAULT_MIN_INTERVAL
+
+
+async def test_pacing_is_skipped_when_disabled():
+    client = DeepSeekClient(token="abc")
+    client.min_interval = 0.0
+    with patch("danyapi.deepseek.client.asyncio.sleep", new=AsyncMock()) as sleeper:
+        await client._pace()
+    sleeper.assert_not_awaited()
+
+
+async def test_pacing_sleeps_between_calls():
+    client = DeepSeekClient(token="abc")
+    client.min_interval = 1.0
+    client._last_call = time.monotonic()
+    with patch("danyapi.deepseek.client.asyncio.sleep", new=AsyncMock()) as sleeper:
+        await client._pace()
+    sleeper.assert_awaited()
+    assert sleeper.await_args.args[0] > 0
+
+
+async def test_device_id_override_wins():
+    client = DeepSeekClient(token="abc", device_id="fixed-device")
+    assert client.device_id == "fixed-device"
+
+
+async def test_browser_headers_are_present():
+    client = DeepSeekClient(token="abc")
+    for key, value in BROWSER_HEADERS.items():
+        assert client.http.headers[key] == value
 
 
 async def test_session_defaults():

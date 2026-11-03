@@ -56,7 +56,7 @@ def _handle_account_error(account: DeepSeekAccount, exc: Exception) -> None:
     code = getattr(exc, "biz_code", None)
     if code in DEEPSEEK_AUTH_ERROR_CODES:
         account.mark_broken()
-        log.warning("account #%d auth error %s: %s", account.index, code, exc)
+        log.error("account #%d auth error %s: %s", account.index, code, exc)
     else:
         log.warning("account #%d error: %s", account.index, exc)
 
