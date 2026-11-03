@@ -603,6 +603,7 @@ def replay(records: list[dict[str, Any]], provider: str | None = None, strict: b
 
     matched = 0
     mismatched = 0
+    skipped = 0
     errors = 0
     samples: list[dict[str, Any]] = []
     pending: dict[str, Any] | None = None
@@ -621,6 +622,11 @@ def replay(records: list[dict[str, Any]], provider: str | None = None, strict: b
             parsed_data = record.get("data")
             parsed: dict[str, Any] = parsed_data if isinstance(parsed_data, dict) else {}
             text = raw.get("raw") or raw.get("text") or ""
+            full_chars = raw.get("chars")
+            if raw.get("error") or (isinstance(full_chars, int) and full_chars > len(text)):
+                skipped += 1
+                pending = None
+                continue
             expected_calls = parsed.get("calls")
             expected = _replay_signature(expected_calls, strict)
             try:
@@ -644,7 +650,7 @@ def replay(records: list[dict[str, Any]], provider: str | None = None, strict: b
     finally:
         if saved is not None:
             os.environ[CAPTURE_ENV] = saved
-    return {"matched": matched, "mismatched": mismatched, "errors": errors, "samples": samples}
+    return {"matched": matched, "mismatched": mismatched, "skipped": skipped, "errors": errors, "samples": samples}
 
 
 def dump_fixtures(records: list[dict[str, Any]], out_dir: Path | str) -> int:
@@ -691,7 +697,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "replay":
         summary = replay(read_trace(args.path, 0, provider=args.provider), args.provider, strict=args.strict)
-        print(f"matched {summary['matched']} mismatched {summary['mismatched']} errors {summary['errors']}")
+        print(f"matched {summary['matched']} mismatched {summary['mismatched']} skipped {summary['skipped']} errors {summary['errors']}")
         for sample in summary["samples"]:
             print(f"mismatch provider={sample['provider']} expected={sample['expected']} actual={sample['actual']}")
         return 0 if summary["mismatched"] == 0 and summary["errors"] == 0 else 1

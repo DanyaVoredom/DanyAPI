@@ -490,3 +490,17 @@ def test_replay_strict_compares_arguments():
     assert trace.replay(records, strict=True)["mismatched"] == 0
     records[1]["data"]["calls"] = [{"id": "", "name": "read", "arguments": '{"path": "b.txt"}'}]
     assert trace.replay(records, strict=True)["mismatched"] == 1
+
+
+def test_replay_skips_truncated_and_dropped_raw():
+    records = trace.read_trace(FIXTURE, 0)
+    records[0]["data"]["chars"] = 100000
+    result = trace.replay(records)
+    assert result["skipped"] == 1
+    assert result["mismatched"] == 0
+
+    broken = trace.read_trace(FIXTURE, 0)
+    broken[0]["data"] = {"error": "event too large", "bytes": 70000}
+    skipped = trace.replay(broken)
+    assert skipped["skipped"] == 1
+    assert skipped["errors"] == 0
