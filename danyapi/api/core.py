@@ -1059,7 +1059,8 @@ def _pool_rate_headers(pool: Any | None) -> dict[str, str]:
     if entry is not None and entry[2]() is pool and now - entry[0] < _POOL_RATE_TTL:
         return entry[1]
     try:
-        total = int(pool.stats().get("healthy", 0) or 0)
+        stats = pool.stats()
+        total = int(stats.get("available", stats.get("healthy", 0)) or 0)
     except Exception:
         return {}
     busy = _account_busy_count(pool)

@@ -5,6 +5,8 @@ import random
 
 from fastapi import HTTPException
 
+from ..deepseek.client import is_risk_control_detail
+
 log = logging.getLogger("danyapi.api")
 
 MAX_RETRIES = 5
@@ -48,6 +50,8 @@ def _retry_after_header(response: object) -> object:
 
 
 def _is_retryable_http(exc: HTTPException) -> bool:
+    if exc.status_code == 429 and is_risk_control_detail(str(exc.detail)):
+        return False
     return exc.status_code in RETRYABLE_HTTP_STATUSES
 
 

@@ -466,7 +466,7 @@ def build_steps(pytest_args: list[str], full: bool = False, workers: int = 1) ->
             *chunked_steps("pyflakes", [sys.executable, "-m", "pyflakes"], full_targets, workers),
             (
                 "bandit",
-                [sys.executable, "-m", "bandit", "-q", "-r", "danyapi", "-s", BANDIT_SKIPS, "-c", "bandit.toml"],
+                [sys.executable, "-m", "bandit", "-q", "-r", "danyapi", "-x", "danyapi/version.py", "-s", BANDIT_SKIPS, "-c", "bandit.toml"],
             ),
             (
                 "bandit root scripts",

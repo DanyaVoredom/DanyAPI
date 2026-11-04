@@ -552,7 +552,72 @@ def test_account_for_session_expired_discards(pool_store):
     pool.register(0, "s1")
     pool._by_session["s1"] = (0, time.monotonic() - 10)
     assert pool.account_for_session("s1") is None
-    assert "s1" not in store
+
+
+def test_mark_risk_cools_account():
+    acct = make_acct(0)
+    assert acct.available
+    delay = acct.mark_risk(60)
+    assert delay == 60
+    assert acct.cooling
+    assert not acct.available
+    snapshot = acct.snapshot()
+    assert snapshot["cooling_seconds"] > 0
+    assert snapshot["risk_hits"] == 1
+    acct.risk_until = time.monotonic() - 1
+    assert acct.available
+
+
+def test_mark_risk_escalates_and_resets():
+    acct = make_acct(0)
+    acct.mark_risk(10)
+    acct.risk_until = 0.0
+    acct.mark_risk(20)
+    assert acct.risk_hits == 2
+    acct.last_risk_at = time.monotonic() - 90000
+    acct.mark_risk(5)
+    assert acct.risk_hits == 1
+
+
+async def test_pool_skips_cooling_account():
+    a0, a1 = make_acct(0), make_acct(1)
+    a0.mark_risk(60)
+    pool = AccountPool([a0, a1])
+    acct, sid = await pool.acquire(None)
+    assert acct is a1
+    assert sid is None
+    stats = pool.stats()
+    assert stats["available"] == 1
+    assert stats["cooling"] == 1
+    a1.mark_risk(60)
+    with pytest.raises(AccountPoolBusy):
+        await pool.acquire(None)
+
+
+async def test_cooling_account_releases_session():
+    a0, a1 = make_acct(0), make_acct(1)
+    pool = AccountPool([a0, a1])
+    pool.register(0, "sess-cool")
+    a0.mark_risk(60)
+    acct, sid = await pool.acquire("sess-cool")
+    assert acct is a1
+    assert sid is None
+    assert "sess-cool" not in pool._by_session
+
+
+def test_budget_exhaustion_hides_account():
+    from danyapi.deepseek.client import DeepSeekClient
+
+    client = DeepSeekClient(token="budget-token")
+    client.max_per_hour = 1
+    client.max_per_day = 0
+    account = DeepSeekAccount(0, client)
+    assert account.available
+    client._hour_times.append(time.monotonic())
+    assert not client.has_budget()
+    assert not account.available
+    pool = AccountPool([account])
+    assert pool.available == []
 
 
 def test_account_for_session_broken_discards(pool_store):

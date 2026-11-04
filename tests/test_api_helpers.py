@@ -294,6 +294,23 @@ def test_handle_account_error_other():
     assert not acct.broken
 
 
+def test_deepseek_risk_control_gets_429_and_cooldown():
+    acct = FakeAccount()
+    acct.mark_risk = MagicMock()
+    err = DeepSeekError(40003, "risk control")
+    assert openai_mod._deepseek_status(err) == 429
+    assert "risk control" in openai_mod._deepseek_error_detail(err)
+    openai_mod._handle_account_error(acct, err)
+    acct.mark_risk.assert_called_once_with()
+    assert not acct.broken
+
+
+def test_risk_control_status_is_not_retried():
+    assert not openai_mod._is_retryable_http(openai_mod.HTTPException(429, "DeepSeek risk control: flagged"))
+    assert openai_mod._is_retryable_http(openai_mod.HTTPException(429, "Message too frequent"))
+    assert not deepseek_mod._is_message_too_frequent_http(openai_mod.HTTPException(429, "DeepSeek risk control: flagged"))
+
+
 def test_drop_session():
     pool = MagicMock()
     acct = FakeAccount()

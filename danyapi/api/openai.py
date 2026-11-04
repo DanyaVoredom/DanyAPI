@@ -485,11 +485,8 @@ def _account_details(provider: str, byok_mode: bool, byok_pools: dict[str, Any])
     pools = _byok_pools_for(provider, byok_pools) if byok_mode else [provider_pool(provider)]
     details: list[dict[str, Any]] = []
     for pool in pools:
-        snapshots = getattr(pool, "snapshots", None)
-        if not callable(snapshots):
-            continue
         try:
-            details.extend(snapshots())
+            details.extend(pool.snapshots())
         except Exception as exc:
             _log.debug("%s account snapshots unavailable: %s", provider, exc, exc_info=True)
     return details

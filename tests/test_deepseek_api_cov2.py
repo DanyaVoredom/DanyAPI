@@ -281,6 +281,14 @@ async def test_send_completion_maps_auth_codes_to_401():
     assert excinfo.value.detail == "DeepSeek error 40001: expired"
 
 
+async def test_send_completion_maps_risk_codes_to_429():
+    resp = FakeResp(body=json.dumps({"data": {"biz_code": 40003, "biz_msg": "risk control"}}), content_type="application/json")
+    with pytest.raises(HTTPException) as excinfo:
+        await _send_completion(resp)
+    assert excinfo.value.status_code == 429
+    assert "risk control" in excinfo.value.detail
+
+
 def test_is_fake_context_hint_requires_a_string_message():
     assert ds._is_fake_context_hint(SimpleNamespace(hint_error={"message": 42, "finish_reason": "context_length_exceeded"})) is False
     assert ds._is_fake_context_hint(SimpleNamespace(hint_error=None)) is False

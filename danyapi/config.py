@@ -70,6 +70,16 @@ _NON_CREDENTIAL_ENV_NAMES = frozenset(
         "DANYAPI_DEEPSEEK_MIN_INTERVAL",
         "DANYAPI_DEEPSEEK_PROXIES",
         "DANYAPI_DEEPSEEK_HTTP2",
+        "DANYAPI_DEEPSEEK_WARMUP_REQUESTS",
+        "DANYAPI_DEEPSEEK_WARMUP_FACTOR",
+        "DANYAPI_DEEPSEEK_MAX_PER_HOUR",
+        "DANYAPI_DEEPSEEK_MAX_PER_DAY",
+        "DANYAPI_DEEPSEEK_RISK_COOLDOWN",
+        "DANYAPI_DEEPSEEK_LOCALE",
+        "DANYAPI_DEEPSEEK_LOCALES",
+        "DANYAPI_DEEPSEEK_TIMEZONE_OFFSET",
+        "DANYAPI_DEEPSEEK_USER_AGENT",
+        "DANYAPI_DEEPSEEK_CLIENT_VERSION",
         "TOOL_CAPTURE_ON",
         "DANYAPI_TOOL_TRACE",
         "DANYAPI_TOOL_TRACE_DIR",
@@ -258,6 +268,16 @@ class Settings:
         self.deepseek_min_interval = _env_float("DANYAPI_DEEPSEEK_MIN_INTERVAL", 0.5, minimum=0.0)
         self.deepseek_proxies = _env_str("DANYAPI_DEEPSEEK_PROXIES")
         self.deepseek_http2 = _env_on("DANYAPI_DEEPSEEK_HTTP2", "1")
+        self.deepseek_warmup_requests = _env_int("DANYAPI_DEEPSEEK_WARMUP_REQUESTS", 20, 0, 1000)
+        self.deepseek_warmup_factor = _env_float("DANYAPI_DEEPSEEK_WARMUP_FACTOR", 2.0, minimum=1.0)
+        self.deepseek_max_per_hour = _env_int("DANYAPI_DEEPSEEK_MAX_PER_HOUR", 300, 0, 100000)
+        self.deepseek_max_per_day = _env_int("DANYAPI_DEEPSEEK_MAX_PER_DAY", 2000, 0, 100000)
+        self.deepseek_risk_cooldown = _env_float("DANYAPI_DEEPSEEK_RISK_COOLDOWN", 300.0, minimum=0.0)
+        self.deepseek_locale = _env_str("DANYAPI_DEEPSEEK_LOCALE", "en-US") or "en-US"
+        self.deepseek_locales = _env_str("DANYAPI_DEEPSEEK_LOCALES")
+        self.deepseek_timezone_offset = _env_int("DANYAPI_DEEPSEEK_TIMEZONE_OFFSET", 0, -86400, 86400)
+        self.deepseek_user_agent = _env_str("DANYAPI_DEEPSEEK_USER_AGENT")
+        self.deepseek_client_version = _env_str("DANYAPI_DEEPSEEK_CLIENT_VERSION", "2.3.0") or "2.3.0"
         self.capture_enabled = _env_on("TOOL_CAPTURE_ON", "")
         self.tool_trace = _env_str("DANYAPI_TOOL_TRACE")
         self.tool_trace_dir = _env_str("DANYAPI_TOOL_TRACE_DIR")

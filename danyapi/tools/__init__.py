@@ -527,4 +527,5 @@ __all__ = [
     "tool_schema_map",
     "tool_tail_reminder",
     "tool_visible",
+    "trace",
 ]

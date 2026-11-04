@@ -346,6 +346,19 @@ async def test_a_failed_recheck_pushes_the_cooldown_out_again():
     assert a0.broken_at <= time.monotonic()
 
 
+async def test_repeated_failed_rechecks_back_off_exponentially():
+    a0 = stale(make_acct(0, check_auth=refuse()))
+    pool = AccountPool([a0])
+    assert await pool.revive_broken() is None
+    assert a0.revive_failures == 1
+    a0.broken_at = time.monotonic() - AccountPool._REVIVE_COOLDOWN - 1
+    assert await pool.revive_broken() is None
+    assert a0.revive_failures == 1
+    a0.broken_at = time.monotonic() - AccountPool._REVIVE_COOLDOWN * 2 - 1
+    assert await pool.revive_broken() is None
+    assert a0.revive_failures == 2
+
+
 async def test_a_raising_auth_recheck_leaves_the_account_broken():
     async def boom() -> bool:
         raise RuntimeError("upstream 500")

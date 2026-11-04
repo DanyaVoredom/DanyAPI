@@ -1739,10 +1739,11 @@ def test_init_reexports_the_private_surface():
 
 
 def test_init_reexport_count_is_stable():
-    assert len(toolemu.__all__) == 254
+    assert len(toolemu.__all__) == 255
     assert len([name for name in toolemu.__all__ if name.startswith("_")]) == 218
     assert "TOOL_TAIL_REMINDER" in toolemu.__all__
     assert "append_user_content" in toolemu.__all__
+    assert "trace" in toolemu.__all__
 
 
 def test_init_module_is_importable_and_callable():

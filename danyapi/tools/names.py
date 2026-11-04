@@ -834,7 +834,7 @@ def fix_tool_calls(
         details_spec = details.get(call.name)
         if isinstance(details_spec, dict):
             schema_known = True
-            spec = details_spec
+            spec: dict[str, Any] = details_spec
         else:
             resolved = _schema_for_name(schemas, call.name) if schemas else None
             if resolved is None and (schemas or details):

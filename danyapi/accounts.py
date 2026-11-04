@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
+import os
+import random
 import threading
 import time
 from collections import OrderedDict
@@ -15,6 +18,41 @@ from .sessions import SessionRegistry
 from .store import _MAX_AFFINITY, JsonStore
 
 log = logging.getLogger("danyapi.accounts")
+
+RISK_COOLDOWN_ENV = "DANYAPI_DEEPSEEK_RISK_COOLDOWN"
+DEFAULT_RISK_COOLDOWN = 300.0
+MAX_RISK_COOLDOWN = 21600.0
+RISK_HIT_RESET_SEC = 86400.0
+REVIVE_FAILURES_ATTR = "revive_failures"
+
+
+def risk_cooldown_from_env() -> float:
+    raw = os.environ.get(RISK_COOLDOWN_ENV, "").strip()
+    if not raw:
+        return DEFAULT_RISK_COOLDOWN
+    try:
+        value = float(raw)
+    except ValueError:
+        return DEFAULT_RISK_COOLDOWN
+    if not math.isfinite(value):
+        return DEFAULT_RISK_COOLDOWN
+    return max(0.0, min(value, MAX_RISK_COOLDOWN))
+
+
+def _account_cooling(account: Any) -> bool:
+    until = getattr(account, "risk_until", 0.0)
+    if isinstance(until, bool) or not isinstance(until, (int, float)):
+        return False
+    return until > time.monotonic()
+
+
+def _account_available(account: Any) -> bool:
+    if getattr(account, "broken", False):
+        return False
+    value = getattr(account, "available", True)
+    if callable(value):
+        value = value()
+    return bool(value)
 
 
 class AccountPoolBusy(Exception):
@@ -193,7 +231,21 @@ class ContextIndex:
 
 
 class DeepSeekAccount:
-    __slots__ = ("broken", "broken_at", "client", "index", "pow", "pow_upload", "sem", "sessions", "stable_id")
+    __slots__ = (
+        "broken",
+        "broken_at",
+        "client",
+        "index",
+        "last_risk_at",
+        "pow",
+        "pow_upload",
+        "revive_failures",
+        "risk_hits",
+        "risk_until",
+        "sem",
+        "sessions",
+        "stable_id",
+    )
 
     def __init__(
         self,
@@ -213,21 +265,77 @@ class DeepSeekAccount:
         self.stable_id = stable_id
         self.broken = False
         self.broken_at: float | None = None
+        self.risk_until = 0.0
+        self.risk_hits = 0
+        self.last_risk_at = 0.0
+        self.revive_failures = 0
+
+    @property
+    def cooling(self) -> bool:
+        return self.risk_until > time.monotonic()
+
+    @property
+    def cooling_seconds(self) -> float:
+        return max(0.0, self.risk_until - time.monotonic())
+
+    @property
+    def available(self) -> bool:
+        if self.broken or self.cooling:
+            return False
+        check = getattr(self.client, "has_budget", None)
+        if callable(check):
+            try:
+                return bool(check())
+            except Exception:
+                return True
+        return True
+
+    def mark_risk(self, delay: float | None = None) -> float:
+        now = time.monotonic()
+        if self.last_risk_at and now - self.last_risk_at > RISK_HIT_RESET_SEC:
+            self.risk_hits = 0
+        self.risk_hits += 1
+        self.last_risk_at = now
+        if delay is None:
+            base = risk_cooldown_from_env()
+            cooldown = min(base * (2 ** min(self.risk_hits - 1, 6)), MAX_RISK_COOLDOWN) * random.uniform(0.85, 1.15)
+        else:
+            cooldown = delay
+        cooldown = max(0.0, cooldown)
+        self.risk_until = max(self.risk_until, now + cooldown)
+        if cooldown > 0:
+            log.warning(
+                "account #%d cooling down for %.0fs after risk control (hit %d)",
+                self.index,
+                cooldown,
+                self.risk_hits,
+            )
+        return cooldown
 
     def mark_broken(self) -> None:
         if not self.broken:
             self.broken = True
             self.broken_at = time.monotonic()
+            self.revive_failures = 0
             log.warning("account #%d marked broken (invalid/expired token)", self.index)
 
     def snapshot(self) -> dict[str, Any]:
-        data: dict[str, Any] = {"index": self.index, "label": self.label, "broken": self.broken}
+        data: dict[str, Any] = {
+            "index": self.index,
+            "label": self.label,
+            "broken": self.broken,
+            "cooling_seconds": round(self.cooling_seconds, 1),
+            "risk_hits": self.risk_hits,
+        }
         snapshot = getattr(self.client, "snapshot", None)
         if callable(snapshot):
             try:
-                data.update(snapshot())
+                extra = snapshot()
             except Exception as exc:
                 log.debug("%s snapshot failed: %s", self.label, exc)
+            else:
+                if isinstance(extra, dict):
+                    data.update(extra)
         return data
 
     @property
@@ -249,6 +357,7 @@ AccountT = TypeVar("AccountT", bound=_PoolAccount)
 
 class AccountPool(Generic[AccountT]):
     _REVIVE_COOLDOWN = 300.0
+    _REVIVE_MAX_COOLDOWN = 21600.0
     _REVIVE_AUTH_TIMEOUT = 10.0
 
     def __init__(
@@ -312,6 +421,10 @@ class AccountPool(Generic[AccountT]):
     def healthy(self) -> list[AccountT]:
         return [a for a in self.accounts if not a.broken]
 
+    @property
+    def available(self) -> list[AccountT]:
+        return [a for a in self.accounts if _account_available(a)]
+
     def register(self, account_index: int, session_id: str) -> None:
         if not isinstance(account_index, int) or isinstance(account_index, bool):
             return
@@ -368,7 +481,7 @@ class AccountPool(Generic[AccountT]):
                 dirty = True
             else:
                 acct = self.accounts[idx]
-                if acct is None or acct.broken:
+                if acct is None or not _account_available(acct):
                     self._by_session.pop(session_id, None)
                     dirty = True
                 else:
@@ -386,10 +499,14 @@ class AccountPool(Generic[AccountT]):
         with self._affinity_lock:
             affinities = len(self._by_session)
         healthy = [a for a in self.accounts if not a.broken]
+        available = [a for a in healthy if _account_available(a)]
+        cooling = sum(1 for a in self.accounts if _account_cooling(a))
         return {
             "label": self.label,
             "accounts": len(self.accounts),
             "healthy": len(healthy),
+            "available": len(available),
+            "cooling": cooling,
             "broken": len(self.accounts) - len(healthy),
             "session_affinities": affinities,
             "context_entries": self._contexts.size,
@@ -405,9 +522,12 @@ class AccountPool(Generic[AccountT]):
             snapshot = getattr(acct, "snapshot", None)
             if callable(snapshot):
                 try:
-                    result.append(snapshot())
+                    value = snapshot()
                 except Exception as exc:
                     log.debug("%s snapshot failed: %s", self.label, exc)
+                    continue
+                if isinstance(value, dict):
+                    result.append(value)
         return result
 
     def flush(self) -> None:
@@ -427,38 +547,43 @@ class AccountPool(Generic[AccountT]):
                 log.warning("session store flush failed for %s: %s", getattr(acct, "label", acct), exc)
 
     async def acquire(self, session_id: str | None, max_wait: float | None = None) -> tuple[AccountT, str | None]:
-        healthy = [a for a in self.accounts if not a.broken]
-        if not healthy:
-            revived = await self.revive_broken(max_wait)
-            if revived is None:
-                if any(getattr(acct, "broken_at", None) is not None for acct in self.accounts):
-                    raise AccountPoolBusy()
-                raise RuntimeError(f"all {self.label} accounts are unavailable")
-            healthy = [a for a in self.accounts if not a.broken]
+        available = self.available
+        if not available:
+            broken = [a for a in self.accounts if getattr(a, "broken", False)]
+            if broken:
+                revived = await self.revive_broken(max_wait)
+                if revived is not None:
+                    available = self.available
+        if not available:
+            if any(_account_cooling(acct) for acct in self.accounts):
+                raise AccountPoolBusy()
+            if any(getattr(acct, "broken_at", None) is not None for acct in self.accounts):
+                raise AccountPoolBusy()
+            raise RuntimeError(f"all {self.label} accounts are unavailable")
         if session_id:
             acct = self.account_for_session(session_id)
             if acct is not None:
                 if acct.sem.locked() and max_wait is not None:
                     return await self._wait_free(acct, max_wait, session_id)
                 return acct, session_id
-        n = len(healthy)
+        n = len(available)
         start = self._rr % n
         for i in range(n):
             idx = (start + i) % n
-            acct = healthy[idx]
+            acct = available[idx]
             if not acct.sem.locked():
                 self._rr = (idx + 1) % n
                 return acct, None
         if max_wait is not None:
             return await self._wait_free(None, max_wait, None)
-        acct = healthy[start]
+        acct = available[start]
         return acct, None
 
     def _advance_cursor(self, account: AccountT) -> None:
-        healthy = self.healthy
-        for index, candidate in enumerate(healthy):
+        available = self.available
+        for index, candidate in enumerate(available):
             if candidate is account:
-                self._rr = (index + 1) % len(healthy)
+                self._rr = (index + 1) % len(available)
                 return
 
     async def _wait_free(
@@ -469,10 +594,16 @@ class AccountPool(Generic[AccountT]):
     ) -> tuple[AccountT, str | None]:
         deadline = time.monotonic() + max_wait
         while True:
-            if preferred is not None and not preferred.broken:
+            if preferred is not None and not _account_available(preferred):
+                preferred = None
+                if session_id is not None:
+                    self.forget(session_id)
+                    self._contexts.forget(session_id)
+                    session_id = None
+            if preferred is not None:
                 candidates = [preferred]
             else:
-                candidates = self.healthy
+                candidates = self.available
             if not candidates:
                 raise AccountPoolBusy()
             remaining = deadline - time.monotonic()
@@ -480,6 +611,10 @@ class AccountPool(Generic[AccountT]):
                 raise AccountPoolBusy()
             ready = await _free_account(candidates, remaining)
             winners = [account for account, held in ready if held]
+            for account in list(winners):
+                if not _account_available(account):
+                    account.sem.release()
+                    winners.remove(account)
             if winners:
                 chosen = winners[0]
                 for extra in winners:
@@ -503,7 +638,7 @@ class AccountPool(Generic[AccountT]):
             return await self._revive_pass(max_wait)
 
     def _first_healthy(self) -> AccountT | None:
-        for account in self.healthy:
+        for account in self.available:
             return account
         return None
 
@@ -514,7 +649,11 @@ class AccountPool(Generic[AccountT]):
             if not acct.broken:
                 continue
             broken_at = getattr(acct, "broken_at", None)
-            if broken_at is None or now - broken_at < self._REVIVE_COOLDOWN:
+            failures = getattr(acct, REVIVE_FAILURES_ATTR, 0)
+            if not isinstance(failures, int) or isinstance(failures, bool) or failures < 0:
+                failures = 0
+            cooldown = min(self._REVIVE_COOLDOWN * (2 ** min(failures, 6)), self._REVIVE_MAX_COOLDOWN)
+            if broken_at is None or now - broken_at < cooldown:
                 continue
             client = getattr(acct, "client", None)
             if client is None:
@@ -537,9 +676,13 @@ class AccountPool(Generic[AccountT]):
             if ok:
                 acct.broken = False
                 acct.broken_at = None
+                if hasattr(acct, REVIVE_FAILURES_ATTR):
+                    setattr(acct, REVIVE_FAILURES_ATTR, 0)
                 log.info("%s revived after auth recheck", acct.label)
                 return acct
             acct.broken_at = time.monotonic()
+            if hasattr(acct, REVIVE_FAILURES_ATTR):
+                setattr(acct, REVIVE_FAILURES_ATTR, failures + 1)
         return None
 
     def add_account(self, account: AccountT) -> None:

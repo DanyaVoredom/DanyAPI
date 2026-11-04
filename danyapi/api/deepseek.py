@@ -14,7 +14,7 @@ from fastapi import HTTPException
 from .. import tools as toolemu
 from ..accounts import AccountPool, DeepSeekAccount, account_lock
 from ..config import settings
-from ..deepseek.client import TRANSPORT_ERROR_CODE, DeepSeekError, DeepSeekSession
+from ..deepseek.client import TRANSPORT_ERROR_CODE, DeepSeekError, DeepSeekSession, is_risk_control_detail
 from ..deepseek.stream import IncrementalSSE, MessageReconstructor
 from ..sseutil import StreamStopFilter, split_stop
 from ..tokens import StreamBudget, estimate_tokens, trim_to_tokens
@@ -31,6 +31,7 @@ from .powauth import (
     _fresh_pow_headers,
     _handle_account_error,
     _is_invalid_pow_text,
+    _is_risk_payload,
 )
 from .retry import (
     MAX_RETRIES,
@@ -188,6 +189,8 @@ async def _send_completion(
     if resp.status_code != 200:
         body = await _read_provider_body(resp)
         text = body[:MAX_ERROR_BODY_CHARS].decode("utf-8", errors="replace")
+        if resp.status_code == 429:
+            raise HTTPException(429, f"DeepSeek risk control: {text}")
         if _message_too_frequent_text(text) is not None:
             raise HTTPException(429, text)
         if _is_invalid_pow_text(text):
@@ -214,9 +217,10 @@ async def _send_completion(
         biz_code = data.get("biz_code")
         biz_message = data.get("biz_msg")
         if biz_code:
-            detail = f"DeepSeek error {biz_code}: {biz_message}"
-            status = 401 if _is_auth_error_code(biz_code) else 502
-            if _message_too_frequent_text(detail) is not None:
+            risk = _is_risk_payload(biz_code, biz_message)
+            detail = f"DeepSeek risk control: DeepSeek error {biz_code}: {biz_message}" if risk else f"DeepSeek error {biz_code}: {biz_message}"
+            status = 429 if risk else 401 if _is_auth_error_code(biz_code) else 502
+            if not risk and _message_too_frequent_text(detail) is not None:
                 status = 429
             if status == 502 and (biz_code == INVALID_POW_CODE or _is_invalid_pow_text(f"{biz_code} {biz_message}")):
                 raise _InvalidPowResponse(detail)
@@ -224,9 +228,10 @@ async def _send_completion(
         if payload.get("code"):
             code = payload["code"]
             message = payload.get("msg") or payload.get("message")
-            detail = f"DeepSeek error {code}: {message}"
-            status = 401 if _is_auth_error_code(code) else 502
-            if _message_too_frequent_text(detail) is not None:
+            risk = _is_risk_payload(code, message)
+            detail = f"DeepSeek risk control: DeepSeek error {code}: {message}" if risk else f"DeepSeek error {code}: {message}"
+            status = 429 if risk else 401 if _is_auth_error_code(code) else 502
+            if not risk and _message_too_frequent_text(detail) is not None:
                 status = 429
             if status == 502 and (code == INVALID_POW_CODE or _is_invalid_pow_text(f"{code} {message}")):
                 raise _InvalidPowResponse(detail)
@@ -282,7 +287,10 @@ def _message_too_frequent_text(*values: Any) -> str | None:
 
 
 def _is_message_too_frequent_http(exc: HTTPException) -> bool:
-    return _message_too_frequent_text(_error_text(exc.detail)) is not None
+    detail = _error_text(exc.detail)
+    if is_risk_control_detail(detail):
+        return False
+    return _message_too_frequent_text(detail) is not None
 
 
 def _is_message_too_frequent_hint(rec: MessageReconstructor) -> bool:
@@ -360,8 +368,18 @@ async def _send_with_auth(account, *args, **kwargs):
             call_args[1] = await _fresh_pow_headers(account, force_fresh=True)
             return await _send_completion(*call_args, **kwargs)
     except HTTPException as exc:
-        if exc.status_code in (401, 403):
+        if exc.status_code == 401:
             account.mark_broken()
+        elif exc.status_code == 403 or (exc.status_code == 429 and is_risk_control_detail(str(exc.detail))):
+            mark_risk = getattr(account, "mark_risk", None)
+            cooling = getattr(account, "cooling", False)
+            if callable(mark_risk) and not cooling:
+                mark_risk()
+        raise
+    except DeepSeekError as exc:
+        if getattr(exc, "biz_code", None) == 429:
+            _handle_account_error(account, exc)
+            raise HTTPException(429, _deepseek_error_detail(exc)) from exc
         raise
 
 

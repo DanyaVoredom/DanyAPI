@@ -11,6 +11,7 @@ import os
 import random
 import time
 import uuid
+from collections import deque
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 
@@ -58,9 +59,46 @@ MAX_MIN_INTERVAL = 30.0
 PACING_ENV = "DANYAPI_DEEPSEEK_MIN_INTERVAL"
 PROXY_ENV = "DANYAPI_DEEPSEEK_PROXIES"
 HTTP2_ENV = "DANYAPI_DEEPSEEK_HTTP2"
+LOCALE_ENV = "DANYAPI_DEEPSEEK_LOCALE"
+LOCALES_ENV = "DANYAPI_DEEPSEEK_LOCALES"
+TIMEZONE_ENV = "DANYAPI_DEEPSEEK_TIMEZONE_OFFSET"
+USER_AGENT_ENV = "DANYAPI_DEEPSEEK_USER_AGENT"
+CLIENT_VERSION_ENV = "DANYAPI_DEEPSEEK_CLIENT_VERSION"
+WARMUP_ENV = "DANYAPI_DEEPSEEK_WARMUP_REQUESTS"
+WARMUP_FACTOR_ENV = "DANYAPI_DEEPSEEK_WARMUP_FACTOR"
+MAX_PER_HOUR_ENV = "DANYAPI_DEEPSEEK_MAX_PER_HOUR"
+MAX_PER_DAY_ENV = "DANYAPI_DEEPSEEK_MAX_PER_DAY"
 PROXY_KEY_LEN = 12
 PROXY_KEY_MIN_LEN = 8
 HTTP2_AVAILABLE = importlib.util.find_spec("h2") is not None
+DEFAULT_WARMUP_REQUESTS = 20
+DEFAULT_WARMUP_FACTOR = 2.0
+DEFAULT_MAX_PER_HOUR = 300
+DEFAULT_MAX_PER_DAY = 2000
+MAX_WARMUP_REQUESTS = 1000
+MAX_WARMUP_FACTOR = 10.0
+MAX_DAILY_REQUESTS = 100000
+HOUR_SECONDS = 3600.0
+DAY_SECONDS = 86400.0
+MAX_TIMEZONE_OFFSET = 86400
+RISK_CONTROL_MARKER = "risk control"
+DEEPSEEK_RISK_MARKERS = (
+    "risk control",
+    "risk_control",
+    "riskcontrol",
+    "risk limit",
+    "abnormal",
+    "suspicious",
+    "unusual activity",
+    "captcha",
+    "操作频繁",
+    "请求频繁",
+    "访问频繁",
+    "风控",
+    "风险",
+    "异常流量",
+    "验证码",
+)
 
 
 def _token_digest(token: str) -> bytes:
@@ -123,6 +161,136 @@ def min_interval_from_env() -> float:
     return max(0.0, min(value, MAX_MIN_INTERVAL))
 
 
+def _env_limited_int(key: str, default: int, maximum: int) -> int:
+    raw = os.environ.get(key, "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        return default
+    if value < 0:
+        return 0
+    return min(value, maximum)
+
+
+def warmup_requests_from_env() -> int:
+    return _env_limited_int(WARMUP_ENV, DEFAULT_WARMUP_REQUESTS, MAX_WARMUP_REQUESTS)
+
+
+def warmup_factor_from_env() -> float:
+    raw = os.environ.get(WARMUP_FACTOR_ENV, "").strip()
+    if not raw:
+        return DEFAULT_WARMUP_FACTOR
+    try:
+        value = float(raw)
+    except ValueError:
+        return DEFAULT_WARMUP_FACTOR
+    if not math.isfinite(value):
+        return DEFAULT_WARMUP_FACTOR
+    return max(1.0, min(value, MAX_WARMUP_FACTOR))
+
+
+def max_per_hour_from_env() -> int:
+    return _env_limited_int(MAX_PER_HOUR_ENV, DEFAULT_MAX_PER_HOUR, MAX_DAILY_REQUESTS)
+
+
+def max_per_day_from_env() -> int:
+    return _env_limited_int(MAX_PER_DAY_ENV, DEFAULT_MAX_PER_DAY, MAX_DAILY_REQUESTS)
+
+
+def is_risk_text(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    text = value.casefold()
+    return any(marker in text for marker in DEEPSEEK_RISK_MARKERS)
+
+
+def is_risk_control_detail(value: object) -> bool:
+    return isinstance(value, str) and RISK_CONTROL_MARKER in value.casefold()
+
+
+def _timezone_offset_from_env() -> int:
+    raw = os.environ.get(TIMEZONE_ENV, "").strip()
+    if not raw:
+        return 0
+    try:
+        value = int(raw)
+    except ValueError:
+        return 0
+    return max(-MAX_TIMEZONE_OFFSET, min(value, MAX_TIMEZONE_OFFSET))
+
+
+def _valid_locale(value: str) -> bool:
+    if not value or len(value) > 35:
+        return False
+    return all(char.isalnum() or char == "-" for char in value)
+
+
+def locales_from_env() -> dict[str, tuple[str, int]]:
+    raw = os.environ.get(LOCALES_ENV, "").strip()
+    if not raw:
+        return {}
+    locales: dict[str, tuple[str, int]] = {}
+    for item in raw.split(","):
+        key, separator, spec = item.partition("=")
+        key = key.strip().lower()
+        spec = spec.strip()
+        if not separator or len(key) < PROXY_KEY_MIN_LEN or not spec:
+            continue
+        locale, offset_separator, offset_raw = spec.rpartition(":")
+        if not offset_separator:
+            locale, offset_raw = spec, ""
+        if not _valid_locale(locale):
+            continue
+        try:
+            offset = int(offset_raw) if offset_raw else 0
+        except ValueError:
+            offset = 0
+        locales[key] = (locale, max(-MAX_TIMEZONE_OFFSET, min(offset, MAX_TIMEZONE_OFFSET)))
+    return locales
+
+
+def locale_for_token(token: str | None) -> tuple[str, int]:
+    default_locale = os.environ.get(LOCALE_ENV, "").strip() or "en-US"
+    default_offset = _timezone_offset_from_env()
+    if token:
+        fingerprint = _token_hex(token)
+        for key, value in locales_from_env().items():
+            if fingerprint.startswith(key):
+                return value
+    return default_locale, default_offset
+
+
+def accept_language_for(locale: str) -> str:
+    language = locale.split("-", 1)[0].casefold()
+    if language == locale.casefold():
+        return locale
+    if language == "en":
+        return f"{locale},en;q=0.9"
+    return f"{locale},{language};q=0.9,en;q=0.8"
+
+
+def browser_headers_for(locale: str) -> dict[str, str]:
+    headers = dict(BROWSER_HEADERS)
+    headers["Accept-Language"] = accept_language_for(locale)
+    return headers
+
+
+def client_headers_for(locale: str, timezone_offset: int) -> dict[str, str]:
+    headers = dict(CLIENT_HEADERS)
+    headers["x-client-locale"] = locale
+    headers["x-client-timezone-offset"] = str(timezone_offset)
+    version = os.environ.get(CLIENT_VERSION_ENV, "").strip()
+    if version:
+        headers["x-client-version"] = version
+    return headers
+
+
+def user_agent_from_env() -> str:
+    return os.environ.get(USER_AGENT_ENV, "").strip() or USER_AGENT
+
+
 def _transport_detail(exc: BaseException) -> str:
     text = str(exc).strip()
     return text or type(exc).__name__
@@ -152,7 +320,14 @@ class DeepSeekClient:
     ) -> None:
         self.device_id = device_id or (device_id_for_token(token) if token else new_device_id())
         self.min_interval = min_interval_from_env()
+        self.warmup_requests = warmup_requests_from_env()
+        self.warmup_factor = warmup_factor_from_env()
+        self.max_per_hour = max_per_hour_from_env()
+        self.max_per_day = max_per_day_from_env()
+        self.locale, self.timezone_offset = locale_for_token(token)
         self._last_call = 0.0
+        self._hour_times: deque[float] = deque()
+        self._day_times: deque[float] = deque()
         self.proxy = proxy_for_token(token)
         self.requests_total = 0
         self.errors_total = 0
@@ -161,12 +336,12 @@ class DeepSeekClient:
         self.last_error_at: float | None = None
         self.last_error_code: int | None = None
         headers = {
-            "User-Agent": USER_AGENT,
+            "User-Agent": user_agent_from_env(),
             "Referer": "https://chat.deepseek.com/",
             "Origin": "https://chat.deepseek.com",
             "Accept": "*/*",
-            **BROWSER_HEADERS,
-            **CLIENT_HEADERS,
+            **browser_headers_for(self.locale),
+            **client_headers_for(self.locale, self.timezone_offset),
         }
         if token:
             headers["Authorization"] = f"Bearer {token}"
@@ -199,17 +374,60 @@ class DeepSeekClient:
             "last_error_at": self.last_error_at,
             "last_error_code": self.last_error_code,
             "min_interval": self.min_interval,
+            "effective_interval": round(self.effective_interval(), 3),
+            "warmup_remaining": max(0, self.warmup_requests - self.requests_total),
+            "requests_hour": len(self._hour_times),
+            "requests_day": len(self._day_times),
+            "max_per_hour": self.max_per_hour,
+            "max_per_day": self.max_per_day,
+            "locale": self.locale,
+            "timezone_offset": self.timezone_offset,
         }
 
+    def effective_interval(self) -> float:
+        interval = self.min_interval
+        if self.warmup_requests > 0 and self.requests_total < self.warmup_requests:
+            interval *= self.warmup_factor
+        return interval
+
+    def _prune_windows(self, now: float) -> None:
+        hour_cutoff = now - HOUR_SECONDS
+        while self._hour_times and self._hour_times[0] < hour_cutoff:
+            self._hour_times.popleft()
+        day_cutoff = now - DAY_SECONDS
+        while self._day_times and self._day_times[0] < day_cutoff:
+            self._day_times.popleft()
+
+    def _budget_reason(self, now: float | None = None) -> str | None:
+        self._prune_windows(time.monotonic() if now is None else now)
+        if self.max_per_hour and len(self._hour_times) >= self.max_per_hour:
+            return "hourly"
+        if self.max_per_day and len(self._day_times) >= self.max_per_day:
+            return "daily"
+        return None
+
+    def has_budget(self, now: float | None = None) -> bool:
+        return self._budget_reason(now) is None
+
+    def _check_budget(self, now: float) -> None:
+        reason = self._budget_reason(now)
+        if reason is not None:
+            raise DeepSeekError(429, f"local {reason} request budget exhausted")
+
     async def _pace(self) -> None:
+        now = time.monotonic()
+        self._check_budget(now)
+        interval = self.effective_interval()
         self.requests_total += 1
         self.last_request_at = time.time()
-        if self.min_interval <= 0:
+        self._hour_times.append(now)
+        self._day_times.append(now)
+        if interval <= 0:
+            self._last_call = now
             return
-        now = time.monotonic()
-        delay = self._last_call + self.min_interval - now
+        delay = self._last_call + interval - now
         if delay > 0:
-            await asyncio.sleep(delay + random.uniform(0, self.min_interval * 0.3))
+            await asyncio.sleep(delay + random.uniform(0, interval * 0.3))
         self._last_call = time.monotonic()
 
     async def _request_json(self, method: str, path: str, json_error: str | None = None, **kwargs) -> dict:
@@ -251,6 +469,10 @@ class DeepSeekClient:
 
     async def check_auth(self) -> bool:
         try:
+            await self._pace()
+        except DeepSeekError:
+            return False
+        try:
             resp = await self.http.get(
                 SETTINGS_PATH,
                 params={"did": self.device_id, "scope": SETTINGS_SCOPE_MAIN},
@@ -266,6 +488,7 @@ class DeepSeekClient:
         return isinstance(payload, dict) and payload.get("code") == 0
 
     async def fetch_models(self) -> list[dict]:
+        await self._pace()
         try:
             resp = await self.http.get(
                 SETTINGS_PATH,

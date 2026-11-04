@@ -9,20 +9,40 @@ import pytest
 from danyapi.deepseek.client import (
     BROWSER_HEADERS,
     CLIENT_HEADERS,
+    DEFAULT_MAX_PER_DAY,
+    DEFAULT_MAX_PER_HOUR,
     DEFAULT_MIN_INTERVAL,
+    DEFAULT_WARMUP_FACTOR,
+    DEFAULT_WARMUP_REQUESTS,
     HTTP2_AVAILABLE,
+    LOCALES_ENV,
+    MAX_DAILY_REQUESTS,
+    MAX_WARMUP_FACTOR,
+    MAX_WARMUP_REQUESTS,
     PACING_ENV,
     PROXY_ENV,
+    WARMUP_ENV,
+    WARMUP_FACTOR_ENV,
     DeepSeekClient,
     DeepSeekError,
     DeepSeekSession,
+    accept_language_for,
+    client_headers_for,
     device_id_for_token,
     http2_enabled,
+    is_risk_control_detail,
+    is_risk_text,
+    locale_for_token,
+    locales_from_env,
+    max_per_day_from_env,
+    max_per_hour_from_env,
     min_interval_from_env,
     new_device_id,
     proxies_from_env,
     proxy_for_token,
     token_fingerprint,
+    warmup_factor_from_env,
+    warmup_requests_from_env,
 )
 
 
@@ -345,6 +365,96 @@ async def test_delete_session():
 
     await client.delete_session("cs1")
     client.http.post.assert_awaited_once_with("/api/v0/chat_session/delete", json={"chat_session_id": "cs1"})
+
+
+def test_warmup_env_parsing(monkeypatch):
+    monkeypatch.delenv(WARMUP_ENV, raising=False)
+    monkeypatch.delenv(WARMUP_FACTOR_ENV, raising=False)
+    assert warmup_requests_from_env() == DEFAULT_WARMUP_REQUESTS
+    assert warmup_factor_from_env() == DEFAULT_WARMUP_FACTOR
+    monkeypatch.setenv(WARMUP_ENV, "0")
+    monkeypatch.setenv(WARMUP_FACTOR_ENV, "0")
+    assert warmup_requests_from_env() == 0
+    assert warmup_factor_from_env() == 1.0
+    monkeypatch.setenv(WARMUP_ENV, "99999")
+    monkeypatch.setenv(WARMUP_FACTOR_ENV, "999")
+    assert warmup_requests_from_env() == MAX_WARMUP_REQUESTS
+    assert warmup_factor_from_env() == MAX_WARMUP_FACTOR
+    monkeypatch.setenv(WARMUP_ENV, "bogus")
+    monkeypatch.setenv(WARMUP_FACTOR_ENV, "bogus")
+    assert warmup_requests_from_env() == DEFAULT_WARMUP_REQUESTS
+    assert warmup_factor_from_env() == DEFAULT_WARMUP_FACTOR
+
+
+def test_budget_env_parsing(monkeypatch):
+    monkeypatch.delenv("DANYAPI_DEEPSEEK_MAX_PER_HOUR", raising=False)
+    monkeypatch.delenv("DANYAPI_DEEPSEEK_MAX_PER_DAY", raising=False)
+    assert max_per_hour_from_env() == DEFAULT_MAX_PER_HOUR
+    assert max_per_day_from_env() == DEFAULT_MAX_PER_DAY
+    monkeypatch.setenv("DANYAPI_DEEPSEEK_MAX_PER_HOUR", "0")
+    monkeypatch.setenv("DANYAPI_DEEPSEEK_MAX_PER_DAY", "999999")
+    assert max_per_hour_from_env() == 0
+    assert max_per_day_from_env() == MAX_DAILY_REQUESTS
+    monkeypatch.setenv("DANYAPI_DEEPSEEK_MAX_PER_DAY", "-5")
+    assert max_per_day_from_env() == 0
+
+
+async def test_warmup_scales_the_interval():
+    client = DeepSeekClient(token="abc")
+    client.min_interval = 1.0
+    client.warmup_requests = 5
+    client.warmup_factor = 3.0
+    client.requests_total = 0
+    assert client.effective_interval() == 3.0
+    client.requests_total = 5
+    assert client.effective_interval() == 1.0
+
+
+async def test_request_budget_blocks_calls():
+    client = DeepSeekClient(token="abc")
+    client.min_interval = 0.0
+    client.max_per_hour = 1
+    client.max_per_day = 0
+    await client._pace()
+    with pytest.raises(DeepSeekError) as excinfo:
+        await client._pace()
+    assert excinfo.value.biz_code == 429
+    assert "budget" in excinfo.value.biz_msg
+    snapshot = client.snapshot()
+    assert snapshot["requests"] == 1
+    assert snapshot["requests_hour"] == 1
+    assert snapshot["requests_day"] == 1
+
+
+def test_locale_mapping_and_headers(monkeypatch):
+    fingerprint = token_fingerprint("abc")
+    monkeypatch.delenv("DANYAPI_DEEPSEEK_LOCALE", raising=False)
+    monkeypatch.delenv("DANYAPI_DEEPSEEK_TIMEZONE_OFFSET", raising=False)
+    monkeypatch.setenv(LOCALES_ENV, f"{fingerprint}=ru-RU:10800")
+    assert locale_for_token("abc") == ("ru-RU", 10800)
+    assert locale_for_token("other") == ("en-US", 0)
+    headers = client_headers_for("ru-RU", 10800)
+    assert headers["x-client-locale"] == "ru-RU"
+    assert headers["x-client-timezone-offset"] == "10800"
+    assert accept_language_for("ru-RU") == "ru-RU,ru;q=0.9,en;q=0.8"
+    assert accept_language_for("en-US") == "en-US,en;q=0.9"
+
+
+def test_locales_from_env_rejects_bad_entries(monkeypatch):
+    fingerprint = token_fingerprint("abc")
+    monkeypatch.setenv(LOCALES_ENV, f"short=ru-RU:1,{fingerprint}=ru_RU:10,{fingerprint}=ru-RU:999999,deadbeef=de-DE:-3600")
+    locales = locales_from_env()
+    assert locales[fingerprint] == ("ru-RU", 86400)
+    assert locales["deadbeef"] == ("de-DE", -3600)
+    assert "short" not in locales
+
+
+def test_risk_markers():
+    assert is_risk_text("risk control triggered")
+    assert is_risk_text("请求频繁")
+    assert not is_risk_text("Message too frequent")
+    assert is_risk_control_detail("DeepSeek risk control: biz 40003")
+    assert not is_risk_control_detail("DeepSeek error 5000: message too frequent")
 
 
 async def test_upload_ok():

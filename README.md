@@ -112,6 +112,16 @@ Server:
 | `DANYAPI_DEEPSEEK_MIN_INTERVAL` | `0.5` | Minimum seconds between DeepSeek API calls from one account, with up to 30 percent jitter. Higher values reduce the chance of a risk-control flag, 0 disables pacing |
 | `DANYAPI_DEEPSEEK_PROXIES` | empty | Per-account proxies as `fingerprint=proxy_url` pairs, comma-separated. The fingerprint is printed by `python -m danyapi.deepseek.client <token>`, so each account keeps its own egress IP |
 | `DANYAPI_DEEPSEEK_HTTP2` | `1` | `0` forces HTTP/1.1 for DeepSeek. HTTP/2 is used when the h2 package is installed |
+| `DANYAPI_DEEPSEEK_WARMUP_REQUESTS` | `20` | Number of initial requests per client that use the warmup interval multiplier, which keeps fresh accounts away from burst traffic, 0 disables it |
+| `DANYAPI_DEEPSEEK_WARMUP_FACTOR` | `2` | Multiplier applied to the minimum interval during warmup, clamped to 1 through 10 |
+| `DANYAPI_DEEPSEEK_MAX_PER_HOUR` | `300` | Per-account request ceiling in a rolling hour, 0 disables the ceiling. Reaching it puts the account on a local cooldown instead of hammering DeepSeek |
+| `DANYAPI_DEEPSEEK_MAX_PER_DAY` | `2000` | Per-account request ceiling in a rolling day, 0 disables the ceiling |
+| `DANYAPI_DEEPSEEK_RISK_COOLDOWN` | `300` | Base cooldown in seconds after a risk-control response, doubled on repeat hits up to 6 hours, 0 disables cooling |
+| `DANYAPI_DEEPSEEK_LOCALE` | `en-US` | Default `x-client-locale` and the base of `Accept-Language` |
+| `DANYAPI_DEEPSEEK_LOCALES` | empty | Per-account locale and timezone as `fingerprint=locale:offset` pairs, so the clock and language match the proxy region |
+| `DANYAPI_DEEPSEEK_TIMEZONE_OFFSET` | `0` | Default `x-client-timezone-offset` in seconds |
+| `DANYAPI_DEEPSEEK_USER_AGENT` | current Chrome string | Overrides the User-Agent without a code change when the browser version goes stale |
+| `DANYAPI_DEEPSEEK_CLIENT_VERSION` | `2.3.0` | Overrides `x-client-version` without a code change |
 | `TOOL_CAPTURE_ON` | empty | `1` turns on the tool call trace, which records the raw model reply, the parsed calls, the rendered prompt and the tool outputs that come back in later requests. Off by default |
 | `DANYAPI_TOOL_TRACE` | empty | Trace sink once `TOOL_CAPTURE_ON=1`: empty or `1` writes files, `0` disables again, `stderr` mirrors records to stderr |
 | `DANYAPI_TOOL_TRACE_DIR` | temp `danyapi-tool-trace` | Directory for the daily `tool-trace-YYYYMMDD.jsonl` and `.log` files, rotated at 8 MB with 3 backups and pruned after 7 days |
