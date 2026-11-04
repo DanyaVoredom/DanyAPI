@@ -11,7 +11,7 @@ import sys
 import tempfile
 import threading
 import time
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from pathlib import Path
 from typing import Any
 
@@ -629,18 +629,27 @@ def replay(records: list[dict[str, Any]], provider: str | None = None, strict: b
     skipped = 0
     errors = 0
     samples: list[dict[str, Any]] = []
-    pending: dict[str, Any] | None = None
+    pending: dict[tuple[Any, Any], deque[dict[str, Any]]] = {}
     saved = os.environ.pop(CAPTURE_ENV, None)
     try:
         for record in records:
             if provider and record.get("provider") != provider:
                 continue
-            if record.get("event") == "parse" and record.get("stage") == "raw":
-                pending = record
+            event = record.get("event")
+            stage = record.get("stage")
+            key = (record.get("pid"), record.get("request_id"))
+            if event == "parse" and stage == "raw":
+                pending.setdefault(key, deque()).append(record)
                 continue
-            if record.get("event") != "parse" or record.get("stage") != "parsed" or pending is None:
+            if event != "parse" or stage != "parsed":
                 continue
-            raw_data = pending.get("data")
+            queue = pending.get(key)
+            if not queue:
+                continue
+            raw_record = queue.popleft()
+            if not queue:
+                pending.pop(key, None)
+            raw_data = raw_record.get("data")
             raw: dict[str, Any] = raw_data if isinstance(raw_data, dict) else {}
             parsed_data = record.get("data")
             parsed: dict[str, Any] = parsed_data if isinstance(parsed_data, dict) else {}
@@ -648,7 +657,6 @@ def replay(records: list[dict[str, Any]], provider: str | None = None, strict: b
             full_chars = raw.get("chars")
             if raw.get("error") or (isinstance(full_chars, int) and full_chars > len(text)):
                 skipped += 1
-                pending = None
                 continue
             expected_calls = parsed.get("calls")
             expected = _replay_signature(expected_calls, strict)
@@ -657,7 +665,6 @@ def replay(records: list[dict[str, Any]], provider: str | None = None, strict: b
                 result = parse_tool_calls(str(text), schemas if isinstance(schemas, dict) else None, provider="replay")
             except Exception:
                 errors += 1
-                pending = None
                 continue
             actual_calls = result[0] if result is not None else []
             actual = _replay_signature(actual_calls, strict)
@@ -670,7 +677,6 @@ def replay(records: list[dict[str, Any]], provider: str | None = None, strict: b
                 mismatched += 1
                 if len(samples) < 10:
                     samples.append({"expected": expected, "actual": actual, "provider": record.get("provider")})
-            pending = None
     finally:
         if saved is not None:
             os.environ[CAPTURE_ENV] = saved

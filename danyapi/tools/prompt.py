@@ -154,6 +154,44 @@ def _without_param_descriptions(params: Any) -> Any:
     return compact
 
 
+def _fit_params_json(params: Any) -> str | None:
+    rendered = _schema_json(params)
+    if rendered is None:
+        return None
+    if len(_escape_markup(rendered)) <= MAX_SCHEMA_FIELD:
+        return rendered
+    compact = _without_param_descriptions(params)
+    rendered = _schema_json(compact)
+    if rendered is not None and len(_escape_markup(rendered)) <= MAX_SCHEMA_FIELD:
+        return rendered
+    if not isinstance(compact, dict):
+        return None
+    properties = compact.get("properties")
+    if not isinstance(properties, dict) or not properties:
+        return None
+    raw_required = compact.get("required")
+    required = {name for name in raw_required if isinstance(name, str)} if isinstance(raw_required, list) else set()
+    keep = dict(properties)
+    for name in reversed([key for key in properties if key not in required]):
+        keep.pop(name, None)
+        candidate = dict(compact)
+        candidate["properties"] = dict(keep)
+        rendered = _schema_json(candidate)
+        if rendered is not None and len(_escape_markup(rendered)) <= MAX_SCHEMA_FIELD:
+            return rendered
+    typed = {name: _resolved_prop_type(spec) for name, spec in keep.items()}
+    summary: dict[str, Any] = {"type": compact.get("type", "object"), "properties": typed}
+    if required:
+        summary["required"] = [name for name in keep if name in required]
+    for key in ("additionalProperties", "description", "title"):
+        if key in compact:
+            summary[key] = compact[key]
+    rendered = _schema_json(summary)
+    if rendered is not None and len(_escape_markup(rendered)) <= MAX_SCHEMA_FIELD:
+        return rendered
+    return None
+
+
 def _params_field(params: Any) -> str:
     parsed = params
     if isinstance(params, str):
@@ -161,14 +199,15 @@ def _params_field(params: Any) -> str:
             parsed = json.loads(params)
         except (TypeError, ValueError, RecursionError):
             return _schema_field(params, escape_markup=True)
-    rendered = _schema_json(parsed)
-    if rendered is None:
+    rendered = _fit_params_json(parsed)
+    if rendered is not None:
+        return _schema_field(rendered, escape_markup=True)
+    if isinstance(parsed, dict):
+        return ""
+    fallback = _schema_json(parsed)
+    if fallback is None:
         return _schema_field(params, escape_markup=True)
-    if len(rendered) > MAX_SCHEMA_FIELD:
-        compact = _schema_json(_without_param_descriptions(parsed))
-        if compact is not None and len(compact) < len(rendered):
-            rendered = compact
-    return _schema_field(rendered, escape_markup=True)
+    return _schema_field(fallback, escape_markup=True)
 
 
 def _wrap_block(tag: str, text: str, attrs: str = "") -> str:
@@ -324,7 +363,9 @@ def render_tool_schema(tools: list[Any] | None, tool_choice: Any = None) -> str 
             lines.append(f"   description: {_schema_field(fn['description'], escape_markup=True)}")
         params = fn.get("parameters")
         if params is not None:
-            lines.append(f"   parameters: {_params_field(params)}")
+            params_field = _params_field(params)
+            if params_field:
+                lines.append(f"   parameters: {params_field}")
             argument_summary = _argument_summary(fn)
             if argument_summary:
                 lines.append(f"   arguments: {_schema_field(argument_summary)}")
@@ -564,6 +605,7 @@ def extract_last_user(messages: list[Any]) -> str:
             return _strip_dsml(content)
         if isinstance(content, list):
             parts = []
+            has_image = False
             for item in content:
                 if isinstance(item, str):
                     parts.append(item)
@@ -571,10 +613,12 @@ def extract_last_user(messages: list[Any]) -> str:
                     if isinstance(item.get("text"), str):
                         parts.append(item["text"])
                     elif item.get("type") == "image_url":
-                        continue
+                        has_image = True
             text = _strip_dsml("".join(parts)).strip()
             if text:
                 return text
+            if has_image:
+                return ""
             continue
         continue
     raise ValueError("no user message found")

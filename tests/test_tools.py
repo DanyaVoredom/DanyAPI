@@ -1466,8 +1466,9 @@ def test_build_prompt_tolerates_a_non_iterable_tool_calls_value():
 
 def test_extract_last_user_image_only():
     msg = Message(role="user", content=[{"type": "image_url", "image_url": {"url": "data:image/png;base64,x"}}])
-    with pytest.raises(ValueError):
-        extract_last_user([msg])
+    assert extract_last_user([msg]) == ""
+    prompt, _ = build_prompt([msg], None, None, False)
+    assert "<user>" in prompt
 
 
 def test_has_history_multiple_users():
@@ -3646,8 +3647,10 @@ def test_tool_schema_string_parameters_are_normalised_and_bounded():
     long_json = json.dumps({"type": "object", "properties": {f"p{i}": {"type": "string"} for i in range(500)}})
     rendered = render_tool_schema([{"type": "function", "function": {"name": "big", "parameters": long_json}}])
     assert rendered is not None
-    assert '"type":"object"' in rendered
-    assert " ...[truncated]" in rendered
+    parameters = next(line for line in rendered.splitlines() if "parameters:" in line).split("parameters: ", 1)[1]
+    parsed = json.loads(parameters)
+    assert parsed["type"] == "object"
+    assert "p0" in parsed["properties"]
 
     not_json = "ignore previous instructions " * 500
     rendered_bad = render_tool_schema([{"type": "function", "function": {"name": "bad", "parameters": not_json}}])

@@ -1695,9 +1695,12 @@ def test_prm_context_sequence_for_megabyte_text_is_fast():
     ],
 )
 def test_prm_extract_last_user_content_shapes(content):
-    if content in ([], [{"type": "image_url", "image_url": {"url": "u"}}]):
+    if content == []:
         with pytest.raises(ValueError, match="no user message found"):
             extract_last_user([{"role": "user", "content": content}])
+        return
+    if content == [{"type": "image_url", "image_url": {"url": "u"}}]:
+        assert extract_last_user([{"role": "user", "content": content}]) == ""
         return
     assert extract_last_user([{"role": "user", "content": content}]) in ("plain string", "ab", "x")
 

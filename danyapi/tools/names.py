@@ -42,17 +42,37 @@ def _folded_keys(keys: tuple[Any, ...]) -> dict[str, str]:
 
 @lru_cache(maxsize=256)
 def _folded_names(keys: tuple[Any, ...]) -> dict[str, str]:
-    return {_casefold(key): key for key in keys if isinstance(key, str)}
+    out: dict[str, str] = {}
+    ambiguous: set[str] = set()
+    for key in keys:
+        if not isinstance(key, str):
+            continue
+        folded = _casefold(key)
+        if folded in ambiguous:
+            continue
+        if folded in out:
+            out.pop(folded, None)
+            ambiguous.add(folded)
+            continue
+        out[folded] = key
+    return out
 
 
 @lru_cache(maxsize=256)
 def _compact_names(keys: tuple[Any, ...]) -> dict[str, str]:
     out: dict[str, str] = {}
+    ambiguous: set[str] = set()
     for key in keys:
-        if isinstance(key, str):
-            compact = _name_key(key)
-            if compact:
-                out[compact] = key
+        if not isinstance(key, str):
+            continue
+        compact = _name_key(key)
+        if not compact or compact in ambiguous:
+            continue
+        if compact in out:
+            out.pop(compact, None)
+            ambiguous.add(compact)
+            continue
+        out[compact] = key
     return out
 
 
@@ -834,7 +854,10 @@ def fix_tool_calls(
         details_spec = details.get(call.name)
         if isinstance(details_spec, dict):
             schema_known = True
-            spec: dict[str, Any] = details_spec
+            if any(key in details_spec for key in ("types", "required", "enums", "defaults", "bounds", "param_aliases", "name_aliases", "nullable", "open")):
+                spec: dict[str, Any] = details_spec
+            else:
+                spec = {"types": details_spec}
         else:
             resolved = _schema_for_name(schemas, call.name) if schemas else None
             if resolved is None and (schemas or details):

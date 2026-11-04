@@ -521,6 +521,8 @@ def _parse_bare_array_calls(text: str) -> list[ToolCall] | None:
         items = _loads_lenient(stripped)
     except ValueError:
         return None
+    if not isinstance(items, list):
+        return None
     calls: list[ToolCall] = []
     for item in items:
         call = _extract_one_call(item)
@@ -989,6 +991,8 @@ def _infer_tool_name_from_schemas(param_keys: set[str], tool_schemas: dict[str, 
     if not candidates:
         return None
     best = max(candidates, key=lambda item: (item[0], -len(item[1])))
+    if best[0] <= 0:
+        return None
     tied = [item for item in candidates if item[0] == best[0]]
     if len(tied) != 1:
         return None
@@ -1143,7 +1147,7 @@ def clean_tool_arguments(arguments: str) -> str:
         value = json.loads(arguments)
     except (ValueError, RecursionError):
         if _fix_unbalanced_json(arguments) is not None:
-            return arguments
+            return strip_dsml(arguments) if _dsml_present(arguments) else arguments
         value = _lenient_arguments(arguments)
         if value is _MISSING:
             return arguments
@@ -1397,22 +1401,32 @@ def parse_tool_calls(
     if result is None:
         trace.capture_parse(provider, text, None, tool_schemas, error="unrecognized")
         return None
+    calls, wrapper = result
+    normalized: list[ToolCall] = []
+    for call in calls:
+        try:
+            name = _normalize_call_name(call.name, tool_schemas)
+        except Exception:
+            logger.debug("tool call name normalization failed", exc_info=True)
+            name = call.name
+        try:
+            normalized.append(_clean_call(ToolCall(call.id, name, call.arguments)))
+        except Exception:
+            logger.debug("tool call argument cleanup failed", exc_info=True)
+            normalized.append(call)
+    normalized = _dedupe_calls(normalized)[0]
+    before = [(call.id, call.name) for call in normalized]
     try:
-        calls, wrapper = result
-        normalized = [ToolCall(call.id, _normalize_call_name(call.name, tool_schemas), call.arguments) for call in calls]
-        normalized = [_clean_call(call) for call in normalized]
-        normalized = _dedupe_calls(normalized)[0]
-        before = [(call.id, call.name) for call in normalized]
         if fix_mode:
             normalized = fix_tool_calls(normalized, tool_schemas, tool_details, fix_mode)
         elif isinstance(tool_schemas, dict) and tool_schemas:
             normalized = fix_tool_calls(normalized, tool_schemas, tool_details, "auto")
-        trace.capture_fix(provider, before, [(call.id, call.name) for call in normalized])
-        normalized = _dedupe_calls(normalized)[0]
     except Exception:
-        logger.debug("tool call normalization failed", exc_info=True)
-        trace.capture_parse(provider, text, None, tool_schemas, error="normalize")
-        return None
+        logger.debug("tool call fixing failed", exc_info=True)
+        trace.capture_parse(provider, text, (normalized, wrapper), tool_schemas, error="normalize")
+        return normalized, wrapper
+    trace.capture_fix(provider, before, [(call.id, call.name) for call in normalized])
+    normalized = _dedupe_calls(normalized)[0]
     trace.capture_parse(provider, text, (normalized, wrapper), tool_schemas)
     return normalized, wrapper
 
@@ -1454,7 +1468,7 @@ def parse_tool_calls_debug(
         if tool_details is not None:
             applied = fix_tool_calls(applied, tool_schemas, tool_details, "report", report)
         elif isinstance(tool_schemas, dict) and tool_schemas:
-            applied = fix_tool_calls(applied, tool_schemas, tool_details, "auto", report)
+            applied = fix_tool_calls(applied, tool_schemas, tool_details, "report", report)
         report["parsed"] = True
         report["renamed"] = renamed
         report["calls"] = [{"id": call.id, "name": call.name, "arguments": call.arguments} for call in applied]
