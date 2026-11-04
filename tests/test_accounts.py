@@ -568,6 +568,20 @@ def test_mark_risk_cools_account():
     assert acct.available
 
 
+def test_mark_throttle_cools_without_counting_a_risk_hit():
+    acct = make_acct(0)
+    delay = acct.mark_throttle(10)
+    assert delay == 10
+    assert acct.cooling
+    assert not acct.available
+    assert acct.risk_hits == 0
+    assert acct.throttle_hits == 1
+    snapshot = acct.snapshot()
+    assert snapshot["throttle_hits"] == 1
+    acct.risk_until = time.monotonic() - 1
+    assert acct.available
+
+
 def test_mark_risk_escalates_and_resets():
     acct = make_acct(0)
     acct.mark_risk(10)
@@ -577,6 +591,15 @@ def test_mark_risk_escalates_and_resets():
     acct.last_risk_at = time.monotonic() - 90000
     acct.mark_risk(5)
     assert acct.risk_hits == 1
+
+
+async def test_pool_waits_through_a_short_cooldown():
+    acct = make_acct(0)
+    acct.mark_throttle(0.05)
+    pool = AccountPool([acct])
+    chosen, session_id = await pool.acquire(None)
+    assert chosen is acct
+    assert session_id is None
 
 
 async def test_pool_skips_cooling_account():

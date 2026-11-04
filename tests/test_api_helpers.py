@@ -305,6 +305,17 @@ def test_deepseek_risk_control_gets_429_and_cooldown():
     assert not acct.broken
 
 
+def test_plain_rate_limit_marks_throttle_instead_of_risk():
+    acct = FakeAccount()
+    acct.mark_throttle = MagicMock()
+    err = DeepSeekError(429, "too many requests")
+    assert openai_mod._deepseek_status(err) == 429
+    assert "risk control" not in openai_mod._deepseek_error_detail(err)
+    openai_mod._handle_account_error(acct, err)
+    acct.mark_throttle.assert_called_once_with()
+    assert not acct.broken
+
+
 def test_risk_control_status_is_not_retried():
     assert not openai_mod._is_retryable_http(openai_mod.HTTPException(429, "DeepSeek risk control: flagged"))
     assert openai_mod._is_retryable_http(openai_mod.HTTPException(429, "Message too frequent"))

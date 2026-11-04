@@ -20,23 +20,34 @@ from .store import _MAX_AFFINITY, JsonStore
 log = logging.getLogger("danyapi.accounts")
 
 RISK_COOLDOWN_ENV = "DANYAPI_DEEPSEEK_RISK_COOLDOWN"
-DEFAULT_RISK_COOLDOWN = 300.0
+THROTTLE_COOLDOWN_ENV = "DANYAPI_DEEPSEEK_THROTTLE_COOLDOWN"
+DEFAULT_RISK_COOLDOWN = 60.0
+DEFAULT_THROTTLE_COOLDOWN = 10.0
 MAX_RISK_COOLDOWN = 21600.0
+MAX_THROTTLE_COOLDOWN = 300.0
 RISK_HIT_RESET_SEC = 86400.0
 REVIVE_FAILURES_ATTR = "revive_failures"
 
 
-def risk_cooldown_from_env() -> float:
-    raw = os.environ.get(RISK_COOLDOWN_ENV, "").strip()
+def _cooldown_from_env(name: str, default: float, maximum: float) -> float:
+    raw = os.environ.get(name, "").strip()
     if not raw:
-        return DEFAULT_RISK_COOLDOWN
+        return default
     try:
         value = float(raw)
     except ValueError:
-        return DEFAULT_RISK_COOLDOWN
+        return default
     if not math.isfinite(value):
-        return DEFAULT_RISK_COOLDOWN
-    return max(0.0, min(value, MAX_RISK_COOLDOWN))
+        return default
+    return max(0.0, min(value, maximum))
+
+
+def risk_cooldown_from_env() -> float:
+    return _cooldown_from_env(RISK_COOLDOWN_ENV, DEFAULT_RISK_COOLDOWN, MAX_RISK_COOLDOWN)
+
+
+def throttle_cooldown_from_env() -> float:
+    return _cooldown_from_env(THROTTLE_COOLDOWN_ENV, DEFAULT_THROTTLE_COOLDOWN, MAX_THROTTLE_COOLDOWN)
 
 
 def _account_cooling(account: Any) -> bool:
@@ -237,6 +248,7 @@ class DeepSeekAccount:
         "client",
         "index",
         "last_risk_at",
+        "last_throttle_at",
         "pow",
         "pow_upload",
         "revive_failures",
@@ -245,6 +257,7 @@ class DeepSeekAccount:
         "sem",
         "sessions",
         "stable_id",
+        "throttle_hits",
     )
 
     def __init__(
@@ -268,6 +281,8 @@ class DeepSeekAccount:
         self.risk_until = 0.0
         self.risk_hits = 0
         self.last_risk_at = 0.0
+        self.throttle_hits = 0
+        self.last_throttle_at = 0.0
         self.revive_failures = 0
 
     @property
@@ -312,6 +327,28 @@ class DeepSeekAccount:
             )
         return cooldown
 
+    def mark_throttle(self, delay: float | None = None) -> float:
+        now = time.monotonic()
+        if self.last_throttle_at and now - self.last_throttle_at > RISK_HIT_RESET_SEC:
+            self.throttle_hits = 0
+        self.throttle_hits += 1
+        self.last_throttle_at = now
+        if delay is None:
+            base = throttle_cooldown_from_env()
+            cooldown = min(base * (2 ** min(self.throttle_hits - 1, 5)), MAX_THROTTLE_COOLDOWN) * random.uniform(0.85, 1.15)
+        else:
+            cooldown = delay
+        cooldown = max(0.0, cooldown)
+        self.risk_until = max(self.risk_until, now + cooldown)
+        if cooldown > 0:
+            log.warning(
+                "account #%d throttled for %.0fs after a rate limit (hit %d)",
+                self.index,
+                cooldown,
+                self.throttle_hits,
+            )
+        return cooldown
+
     def mark_broken(self) -> None:
         if not self.broken:
             self.broken = True
@@ -326,6 +363,7 @@ class DeepSeekAccount:
             "broken": self.broken,
             "cooling_seconds": round(self.cooling_seconds, 1),
             "risk_hits": self.risk_hits,
+            "throttle_hits": self.throttle_hits,
         }
         snapshot = getattr(self.client, "snapshot", None)
         if callable(snapshot):
@@ -359,6 +397,7 @@ class AccountPool(Generic[AccountT]):
     _REVIVE_COOLDOWN = 300.0
     _REVIVE_MAX_COOLDOWN = 21600.0
     _REVIVE_AUTH_TIMEOUT = 10.0
+    _COOLDOWN_WAIT = 15.0
 
     def __init__(
         self,
@@ -553,6 +592,14 @@ class AccountPool(Generic[AccountT]):
             if broken:
                 revived = await self.revive_broken(max_wait)
                 if revived is not None:
+                    available = self.available
+        if not available:
+            cooling = [acct for acct in self.accounts if not getattr(acct, "broken", False) and _account_cooling(acct)]
+            if cooling:
+                remaining = min(float(getattr(acct, "risk_until", 0.0)) - time.monotonic() for acct in cooling)
+                limit = self._COOLDOWN_WAIT if max_wait is None else min(max_wait, self._COOLDOWN_WAIT)
+                if 0 < remaining <= limit:
+                    await asyncio.sleep(remaining + 0.05)
                     available = self.available
         if not available:
             if any(_account_cooling(acct) for acct in self.accounts):

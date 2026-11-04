@@ -14,7 +14,7 @@ from fastapi import HTTPException
 from .. import tools as toolemu
 from ..accounts import AccountPool, DeepSeekAccount, account_lock
 from ..config import settings
-from ..deepseek.client import TRANSPORT_ERROR_CODE, DeepSeekError, DeepSeekSession, is_risk_control_detail
+from ..deepseek.client import TRANSPORT_ERROR_CODE, DeepSeekError, DeepSeekSession, is_risk_control_detail, is_risk_text
 from ..deepseek.stream import IncrementalSSE, MessageReconstructor
 from ..sseutil import StreamStopFilter, split_stop
 from ..tokens import StreamBudget, estimate_tokens, trim_to_tokens
@@ -31,6 +31,7 @@ from .powauth import (
     _fresh_pow_headers,
     _handle_account_error,
     _is_invalid_pow_text,
+    _is_rate_limit_payload,
     _is_risk_payload,
 )
 from .retry import (
@@ -190,7 +191,9 @@ async def _send_completion(
         body = await _read_provider_body(resp)
         text = body[:MAX_ERROR_BODY_CHARS].decode("utf-8", errors="replace")
         if resp.status_code == 429:
-            raise HTTPException(429, f"DeepSeek risk control: {text}")
+            if is_risk_text(text):
+                raise HTTPException(429, f"DeepSeek risk control: {text}")
+            raise HTTPException(429, f"DeepSeek rate limit: {text}")
         if _message_too_frequent_text(text) is not None:
             raise HTTPException(429, text)
         if _is_invalid_pow_text(text):
@@ -218,9 +221,10 @@ async def _send_completion(
         biz_message = data.get("biz_msg")
         if biz_code:
             risk = _is_risk_payload(biz_code, biz_message)
+            rate = _is_rate_limit_payload(biz_code, biz_message)
             detail = f"DeepSeek risk control: DeepSeek error {biz_code}: {biz_message}" if risk else f"DeepSeek error {biz_code}: {biz_message}"
-            status = 429 if risk else 401 if _is_auth_error_code(biz_code) else 502
-            if not risk and _message_too_frequent_text(detail) is not None:
+            status = 429 if risk or rate else 401 if _is_auth_error_code(biz_code) else 502
+            if not risk and not rate and _message_too_frequent_text(detail) is not None:
                 status = 429
             if status == 502 and (biz_code == INVALID_POW_CODE or _is_invalid_pow_text(f"{biz_code} {biz_message}")):
                 raise _InvalidPowResponse(detail)
@@ -229,9 +233,10 @@ async def _send_completion(
             code = payload["code"]
             message = payload.get("msg") or payload.get("message")
             risk = _is_risk_payload(code, message)
+            rate = _is_rate_limit_payload(code, message)
             detail = f"DeepSeek risk control: DeepSeek error {code}: {message}" if risk else f"DeepSeek error {code}: {message}"
-            status = 429 if risk else 401 if _is_auth_error_code(code) else 502
-            if not risk and _message_too_frequent_text(detail) is not None:
+            status = 429 if risk or rate else 401 if _is_auth_error_code(code) else 502
+            if not risk and not rate and _message_too_frequent_text(detail) is not None:
                 status = 429
             if status == 502 and (code == INVALID_POW_CODE or _is_invalid_pow_text(f"{code} {message}")):
                 raise _InvalidPowResponse(detail)
@@ -375,6 +380,11 @@ async def _send_with_auth(account, *args, **kwargs):
             cooling = getattr(account, "cooling", False)
             if callable(mark_risk) and not cooling:
                 mark_risk()
+        elif exc.status_code == 429:
+            mark_throttle = getattr(account, "mark_throttle", None)
+            cooling = getattr(account, "cooling", False)
+            if callable(mark_throttle) and not cooling:
+                mark_throttle()
         raise
     except DeepSeekError as exc:
         if getattr(exc, "biz_code", None) == 429:

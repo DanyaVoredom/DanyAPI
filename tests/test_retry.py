@@ -288,7 +288,7 @@ async def test_non_stream_retries_too_frequent_http_error_then_success(fast_rate
     assert acct.client.completion.await_count == 2
 
 
-async def test_send_completion_marks_429_as_risk_control():
+async def test_send_completion_keeps_a_429_out_of_risk_control():
     class TooFreqResp(FakeResp):
         def __init__(self, body: str):
             super().__init__(body)
@@ -302,8 +302,8 @@ async def test_send_completion_marks_429_as_risk_control():
     exc = excinfo.value
     assert isinstance(exc, openai_mod.HTTPException)
     assert exc.status_code == 429
-    assert "risk control" in exc.detail
-    assert not openai_mod._is_message_too_frequent_http(exc)
+    assert "risk control" not in exc.detail
+    assert openai_mod._is_message_too_frequent_http(exc)
 
 
 def test_message_too_frequent_markers():

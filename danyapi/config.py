@@ -75,6 +75,7 @@ _NON_CREDENTIAL_ENV_NAMES = frozenset(
         "DANYAPI_DEEPSEEK_MAX_PER_HOUR",
         "DANYAPI_DEEPSEEK_MAX_PER_DAY",
         "DANYAPI_DEEPSEEK_RISK_COOLDOWN",
+        "DANYAPI_DEEPSEEK_THROTTLE_COOLDOWN",
         "DANYAPI_DEEPSEEK_LOCALE",
         "DANYAPI_DEEPSEEK_LOCALES",
         "DANYAPI_DEEPSEEK_TIMEZONE_OFFSET",
@@ -272,7 +273,8 @@ class Settings:
         self.deepseek_warmup_factor = _env_float("DANYAPI_DEEPSEEK_WARMUP_FACTOR", 2.0, minimum=1.0)
         self.deepseek_max_per_hour = _env_int("DANYAPI_DEEPSEEK_MAX_PER_HOUR", 300, 0, 100000)
         self.deepseek_max_per_day = _env_int("DANYAPI_DEEPSEEK_MAX_PER_DAY", 2000, 0, 100000)
-        self.deepseek_risk_cooldown = _env_float("DANYAPI_DEEPSEEK_RISK_COOLDOWN", 300.0, minimum=0.0)
+        self.deepseek_risk_cooldown = _env_float("DANYAPI_DEEPSEEK_RISK_COOLDOWN", 60.0, minimum=0.0)
+        self.deepseek_throttle_cooldown = _env_float("DANYAPI_DEEPSEEK_THROTTLE_COOLDOWN", 10.0, minimum=0.0)
         self.deepseek_locale = _env_str("DANYAPI_DEEPSEEK_LOCALE", "en-US") or "en-US"
         self.deepseek_locales = _env_str("DANYAPI_DEEPSEEK_LOCALES")
         self.deepseek_timezone_offset = _env_int("DANYAPI_DEEPSEEK_TIMEZONE_OFFSET", 0, -86400, 86400)

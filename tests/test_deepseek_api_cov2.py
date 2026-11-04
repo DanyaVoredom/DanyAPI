@@ -249,6 +249,15 @@ async def test_send_completion_maps_a_too_frequent_status_to_429():
     assert excinfo.value.detail == "Message too frequent, please retry"
 
 
+async def test_send_completion_keeps_a_plain_429_out_of_risk_control():
+    resp = FakeResp(body="too many requests", status=429, content_type="text/plain")
+    with pytest.raises(HTTPException) as excinfo:
+        await _send_completion(resp)
+    assert excinfo.value.status_code == 429
+    assert excinfo.value.detail == "DeepSeek rate limit: too many requests"
+    assert "risk control" not in excinfo.value.detail
+
+
 async def test_send_completion_maps_a_too_frequent_body_to_429():
     resp = FakeResp(body="message too frequent", content_type="application/json")
     with pytest.raises(HTTPException) as excinfo:

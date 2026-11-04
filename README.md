@@ -116,7 +116,8 @@ Server:
 | `DANYAPI_DEEPSEEK_WARMUP_FACTOR` | `2` | Multiplier applied to the minimum interval during warmup, clamped to 1 through 10 |
 | `DANYAPI_DEEPSEEK_MAX_PER_HOUR` | `300` | Per-account request ceiling in a rolling hour, 0 disables the ceiling. Reaching it puts the account on a local cooldown instead of hammering DeepSeek |
 | `DANYAPI_DEEPSEEK_MAX_PER_DAY` | `2000` | Per-account request ceiling in a rolling day, 0 disables the ceiling |
-| `DANYAPI_DEEPSEEK_RISK_COOLDOWN` | `300` | Base cooldown in seconds after a risk-control response, doubled on repeat hits up to 6 hours, 0 disables cooling |
+| `DANYAPI_DEEPSEEK_RISK_COOLDOWN` | `60` | Base cooldown in seconds after a risk-control response, doubled on repeat hits up to 6 hours, 0 disables cooling |
+| `DANYAPI_DEEPSEEK_THROTTLE_COOLDOWN` | `10` | Base cooldown in seconds after a plain rate-limit response, doubled on repeat hits up to 5 minutes, 0 disables cooling |
 | `DANYAPI_DEEPSEEK_LOCALE` | `en-US` | Default `x-client-locale` and the base of `Accept-Language` |
 | `DANYAPI_DEEPSEEK_LOCALES` | empty | Per-account locale and timezone as `fingerprint=locale:offset` pairs, so the clock and language match the proxy region |
 | `DANYAPI_DEEPSEEK_TIMEZONE_OFFSET` | `0` | Default `x-client-timezone-offset` in seconds |
