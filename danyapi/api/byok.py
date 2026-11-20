@@ -34,6 +34,7 @@ from ..gigachat.accounts import GigaChatAccount
 from ..gigachat.client import GigaChatClient
 from ..mistral.accounts import MistralChatAccount
 from ..mistral.client import MistralChatClient
+from ..openai_compat import OPENAI_COMPATIBLE_PROVIDERS, OpenAICompatibleAccount, OpenAICompatibleClient
 from ..opencode.accounts import OpenCodeAccount
 from ..opencode.client import EMPTY_CREDENTIAL, OpenCodeClient
 from ..qwen.accounts import QwenAccount
@@ -364,8 +365,11 @@ async def _close_pool(pool: Any, stores: Sequence[JsonStore] | None = None) -> N
     def _release_stores() -> None:
         if not busy:
             for acct in pool.accounts:
+                sessions = getattr(acct, "sessions", None)
+                if sessions is None:
+                    continue
                 try:
-                    acct.sessions.close_all()
+                    sessions.close_all()
                 except Exception as exc:
                     log.info("session cleanup failed for byok account %r: %s", getattr(acct, "label", acct), exc)
         else:
@@ -497,6 +501,18 @@ def _no_valid_key(provider: str, indeterminate: int) -> HTTPException:
 async def _build_byok_pool(provider: str, tokens: list[str], scope: str | None) -> tuple[AccountPool, list[JsonStore]]:
     created: list[JsonStore] = []
     before = _auth_indeterminate_count()
+    if provider in OPENAI_COMPATIBLE_PROVIDERS:
+        accounts = await _build_accounts(
+            provider,
+            tokens,
+            lambda token: OpenAICompatibleClient(provider, token, timeout=settings.timeout),
+            lambda index, client, token: OpenAICompatibleAccount(index, client, stable_id=_byok_stable_id(token)),
+        )
+        if not accounts:
+            raise _no_valid_key(provider, _auth_indeterminate_count() - before)
+        pool = AccountPool(accounts, label=provider)
+        await refresh_provider_models(provider, accounts[0].client)
+        return pool, created
     if provider == "deepseek":
         session_store = JsonStore("deepseek-sessions", scope) if settings.cache_enabled else None
         context_store = JsonStore("deepseek-contexts", scope) if settings.cache_enabled else None

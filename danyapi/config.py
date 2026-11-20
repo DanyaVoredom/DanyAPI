@@ -7,6 +7,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from .openai_compat import OPENAI_COMPATIBLE_PROVIDERS
+
 _TRUE_VALUES = ("1", "true", "yes", "on")
 _FALSE_VALUES = ("0", "false", "no", "off")
 
@@ -34,6 +36,20 @@ CREDENTIAL_ENV_NAMES = (
     "MISTRAL_LOGINS",
     "AISTUDIO_LOGINS",
     "AIHORDE_API_KEYS",
+    "OPENROUTER_API_KEYS",
+    "AGENTROUTER_API_KEYS",
+    "YUKINO_API_KEYS",
+    "GEMINI_API_KEYS",
+    "GLM_API_KEYS",
+    "GROQ_API_KEYS",
+    "ABLITERATION_API_KEYS",
+    "REQUESTY_API_KEYS",
+    "MISTRAL_API_KEYS",
+    "ORCAROUTER_API_KEYS",
+    "AIMLAPI_API_KEYS",
+    "KODIKROUTER_FREE_API_KEYS",
+    "POLLINATIONS_API_KEYS",
+    "DEEPSEEK_API_KEYS",
     "BYOK",
     "DANYAPI_ADMIN_TOKEN",
 )
@@ -88,7 +104,18 @@ _NON_CREDENTIAL_ENV_NAMES = frozenset(
     }
 )
 
-PROVIDER_NAMES = ("deepseek", "qwen", "gigachat", "opencode", "alice", "duckai", "mistral", "aistudio", "aihorde")
+PROVIDER_NAMES = (
+    "deepseek",
+    "qwen",
+    "gigachat",
+    "opencode",
+    "alice",
+    "duckai",
+    "mistral",
+    "aistudio",
+    "aihorde",
+    *OPENAI_COMPATIBLE_PROVIDERS,
+)
 _ENV_NAME_RE = re.compile(r"_env_(?:int|float|positive_float|float_opt|str|list|on|off|first)\(\s*\"([A-Za-z0-9_]+)\"")
 
 
@@ -240,6 +267,7 @@ class Settings:
         self.mistral_logins = _env_list("MISTRAL_LOGINS")
         self.aistudio_logins = _env_list("AISTUDIO_LOGINS")
         self.aihorde_api_keys = _env_list("AIHORDE_API_KEYS")
+        self.openai_compatible_keys = {name: _env_list(spec.env_name) for name, spec in OPENAI_COMPATIBLE_PROVIDERS.items()}
         self.aistudio_headless = not _env_off("AISTUDIO_HEADLESS", "1")
         self.aistudio_state_dir = _env_str("AISTUDIO_STATE_DIR")
         self.aistudio_doh_url = _env_str("AISTUDIO_DOH_URL", "https://xbox-dns.ru/dns-query")

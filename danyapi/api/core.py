@@ -42,6 +42,7 @@ from ..gigachat.client import GigaChatClient
 from ..mcp import BuiltinSearchServer, McpRegistry, server_from_config
 from ..mistral.accounts import MistralChatAccount
 from ..mistral.client import MistralChatClient
+from ..openai_compat import OPENAI_COMPATIBLE_PROVIDERS, OpenAICompatibleAccount, OpenAICompatibleClient
 from ..opencode.accounts import OpenCodeAccount
 from ..opencode.client import OpenCodeClient
 from ..qwen.accounts import QwenAccount
@@ -174,6 +175,7 @@ async def lifespan(app: FastAPI):
     mistral_accounts: list[MistralChatAccount] = []
     aistudio_accounts: list[AistudioAccount] = []
     aihorde_accounts: list[AIHordeAccount] = []
+    openai_compatible_accounts: dict[str, list[OpenAICompatibleAccount]] = {provider: [] for provider in OPENAI_COMPATIBLE_PROVIDERS}
     byok_mode = settings.byok
     app.state.byok = byok_mode
     app.state.byok_pools = _blank_byok_state()
@@ -238,6 +240,11 @@ async def lifespan(app: FastAPI):
                 keys = settings.aihorde_api_keys or [AIHORDE_ANON_KEY]
                 for key in keys:
                     aihorde_clients.append(AIHordeClient(api_key=key, timeout=settings.timeout))
+            openai_compatible_clients: dict[str, list[OpenAICompatibleClient]] = {}
+            for provider in OPENAI_COMPATIBLE_PROVIDERS:
+                keys = settings.openai_compatible_keys.get(provider, [])
+                if settings.provider_enabled(provider):
+                    openai_compatible_clients[provider] = [OpenAICompatibleClient(provider, key, timeout=settings.timeout) for key in keys]
             ds_checks = [client.check_auth() for client in ds_clients]
             qw_checks = [client.check_auth() for client in qw_clients]
             gc_checks = [client.check_auth() for client in gc_clients]
@@ -246,17 +253,31 @@ async def lifespan(app: FastAPI):
             duckai_checks = [client.check_auth() for client in duckai_clients]
             mistral_checks = [client.check_auth() for client in mistral_clients]
             aihorde_checks = [client.check_auth() for client in aihorde_clients]
-            groups = (
-                ("deepseek", ds_checks),
-                ("qwen", qw_checks),
-                ("gigachat", gc_checks),
-                ("opencode", oc_checks),
-                ("alice", alice_checks),
-                ("duckai", duckai_checks),
-                ("mistral", mistral_checks),
-                ("aihorde", aihorde_checks),
-            )
-            pending = [check for _name, checks in groups for check in checks]
+            openai_compatible_checks: dict[str, list[Any]] = {
+                provider: [client.check_auth() for client in clients]
+                for provider, clients in openai_compatible_clients.items()
+            }
+            ds_checks_typed: list[Any] = list(ds_checks)
+            qw_checks_typed: list[Any] = list(qw_checks)
+            gc_checks_typed: list[Any] = list(gc_checks)
+            oc_checks_typed: list[Any] = list(oc_checks)
+            alice_checks_typed: list[Any] = list(alice_checks)
+            duckai_checks_typed: list[Any] = list(duckai_checks)
+            mistral_checks_typed: list[Any] = list(mistral_checks)
+            aihorde_checks_typed: list[Any] = list(aihorde_checks)
+            groups: list[tuple[str, list[Any]]] = [
+                ("deepseek", ds_checks_typed),
+                ("qwen", qw_checks_typed),
+                ("gigachat", gc_checks_typed),
+                ("opencode", oc_checks_typed),
+                ("alice", alice_checks_typed),
+                ("duckai", duckai_checks_typed),
+                ("mistral", mistral_checks_typed),
+                ("aihorde", aihorde_checks_typed),
+            ]
+            for provider in OPENAI_COMPATIBLE_PROVIDERS:
+                groups.append((provider, list(openai_compatible_checks.get(provider, []))))
+            pending: list[Any] = [check for _name, checks in groups for check in checks]
             auth_by_provider: dict[str, list[bool]] = {name: [] for name, _checks in groups}
             if pending:
                 auth_results = await asyncio.gather(*pending, return_exceptions=True)
@@ -364,6 +385,22 @@ async def lifespan(app: FastAPI):
                 aihorde_accounts.append(AIHordeAccount(len(aihorde_accounts), ah_client, stable_id=stable_id))
             if aihorde_accounts:
                 log.info("aihorde accounts ready: %d", len(aihorde_accounts))
+            for provider, clients in openai_compatible_clients.items():
+                keys = settings.openai_compatible_keys.get(provider, [])
+                for i, (client, ok) in enumerate(zip(clients, auth_by_provider[provider], strict=True)):
+                    if not ok:
+                        log.warning("%s api key #%d invalid or unavailable, skipping", provider, i)
+                        await client.aclose()
+                        continue
+                    openai_compatible_accounts[provider].append(
+                        OpenAICompatibleAccount(
+                            len(openai_compatible_accounts[provider]),
+                            client,
+                            stable_id=_token_stable_id(keys[i]),
+                        )
+                    )
+                if openai_compatible_accounts[provider]:
+                    log.info("%s accounts ready: %d", provider, len(openai_compatible_accounts[provider]))
             if settings.provider_enabled("aistudio") and settings.aistudio_logins:
                 for login in settings.aistudio_logins:
                     browser = StudioBrowser(
@@ -439,6 +476,9 @@ async def lifespan(app: FastAPI):
             app.state.aihorde_pool = AccountPool(aihorde_accounts, label="aihorde")
         else:
             app.state.aihorde_pool = None
+        for provider, accounts_for_provider in openai_compatible_accounts.items():
+            pool = AccountPool(accounts_for_provider, label=provider) if accounts_for_provider else None
+            setattr(app.state, POOL_ATTRS_BY_PROVIDER[provider], pool)
         if (
             not accounts
             and not qwen_accounts
@@ -449,11 +489,13 @@ async def lifespan(app: FastAPI):
             and not mistral_accounts
             and not aistudio_accounts
             and not aihorde_accounts
+            and not any(openai_compatible_accounts.values())
             and not byok_mode
         ):
             raise RuntimeError(
                 "no valid credentials: set DEEPSEEK_TOKENS, QWEN_TOKENS, GIGACHAT_KEYS, OPENCODE_KEYS, "
-                "MISTRAL_LOGINS or AISTUDIO_LOGINS, or disable unused providers via DANYAPI_DISABLED_PROVIDERS"
+                "MISTRAL_LOGINS, AISTUDIO_LOGINS or an API key variable for an OpenAI-compatible provider, "
+                "or disable unused providers via DANYAPI_DISABLED_PROVIDERS"
             )
         _warm_pow_headers(accounts)
         await refresh_models()
@@ -489,6 +531,7 @@ async def lifespan(app: FastAPI):
             *mistral_accounts,
             *aistudio_accounts,
             *aihorde_accounts,
+            *(account for provider_accounts in openai_compatible_accounts.values() for account in provider_accounts),
         ]
         for pool_obj in _iter_pools():
             all_accounts.extend(pool_obj.accounts)

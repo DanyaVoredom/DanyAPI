@@ -360,6 +360,8 @@ def test_provider_needs_api_key_matches_keyless_providers():
     assert provider_needs_api_key("deepseek") is True
     assert provider_needs_api_key("qwen") is True
     assert provider_needs_api_key("gigachat") is True
+    assert provider_needs_api_key("openrouter") is True
+    assert provider_needs_api_key("gemini") is True
 
 
 def test_provider_enabled_follows_byok_mode():

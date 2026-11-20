@@ -84,6 +84,20 @@ Credentials:
 | `GIGACHAT_SCOPE` | `GIGACHAT_API_PERS` | GigaChat scope: `GIGACHAT_API_PERS`, `GIGACHAT_API_B2B` or `GIGACHAT_API_CORP` |
 | `DANYAPI_GIGACHAT_CA_FILE` | empty | Path to a CA bundle for GigaChat, empty uses the bundled Russian root CA |
 | `OPENCODE_KEYS` | empty | Comma-separated OpenCode Zen API keys from `https://opencode.ai/auth` |
+| OPENROUTER_API_KEYS | empty | Comma-separated OpenRouter API keys for its OpenAI-compatible API |
+| AGENTROUTER_API_KEYS | empty | Comma-separated AgentRouter API keys for its OpenAI-compatible API |
+| YUKINO_API_KEYS | empty | Comma-separated Yukino API keys for its OpenAI-compatible API |
+| GEMINI_API_KEYS | empty | Comma-separated Gemini API keys; separate from AI Studio browser logins in AISTUDIO_LOGINS |
+| GLM_API_KEYS | empty | Comma-separated GLM API credentials in id.secret form; DanyAPI creates short-lived HS256 JWTs, and GLM has no refresh-token exchange endpoint |
+| GROQ_API_KEYS | empty | Comma-separated Groq API keys for its OpenAI-compatible API |
+| ABLITERATION_API_KEYS | empty | Comma-separated Abliteration API keys for its OpenAI-compatible API |
+| REQUESTY_API_KEYS | empty | Comma-separated Requesty API keys for its OpenAI-compatible API |
+| MISTRAL_API_KEYS | empty | Comma-separated Mistral API keys; separate from Le Chat account logins in MISTRAL_LOGINS |
+| ORCAROUTER_API_KEYS | empty | Comma-separated OrcaRouter API keys for its OpenAI-compatible API |
+| AIMLAPI_API_KEYS | empty | Comma-separated AI/ML API keys for its OpenAI-compatible API |
+| KODIKROUTER_FREE_API_KEYS | empty | Comma-separated KodikRouter free API keys; only models proven to be free are exposed |
+| POLLINATIONS_API_KEYS | empty | Comma-separated Pollinations API keys for its OpenAI-compatible API |
+| DEEPSEEK_API_KEYS | empty | Comma-separated DeepSeek API keys; separate from DeepSeek web tokens in DEEPSEEK_TOKENS |
 | `ALICE_ACCOUNTS` | `1` | Concurrent Alice connections, `1` to `4` |
 | `DUCKAI_ACCOUNTS` | `1` | Concurrent Duck.ai connections, `1` to `4` |
 | `MISTRAL_LOGINS` | empty | Comma-separated Le Chat accounts as `email:password`, one client per login |
@@ -92,7 +106,7 @@ Credentials:
 | `AISTUDIO_STATE_DIR` | empty | Directory for saved browser states, empty means the cache directory |
 | `AISTUDIO_DOH_URL` | `https://xbox-dns.ru/dns-query` | DNS-over-HTTPS resolver used for Google hosts, empty disables it |
 | `AIHORDE_API_KEYS` | empty | Comma-separated AI Horde API keys from `https://stablehorde.net/register`, empty uses the shared anonymous key |
-| `BYOK` | empty | `1` runs in bring-your-own-key mode: DeepSeek, Qwen, GigaChat, OpenCode Zen, Mistral and AI Studio requests supply their own key or login, Alice and Duck.ai need none. For Mistral the key is a Le Chat `email:password` pair, for AI Studio it is a Google `email:password` pair, several can be sent comma-separated. `GET /health` reports every provider as enabled and reports the per-key pools |
+| `BYOK` | empty | `1` runs in bring-your-own-key mode: DeepSeek, Qwen, GigaChat, OpenCode Zen, Mistral and AI Studio requests supply their own key or login; OpenAI-compatible API providers use the caller's API key, and Alice and Duck.ai need none. For Mistral the key is a Le Chat `email:password` pair, for AI Studio it is a Google `email:password` pair, several can be sent comma-separated. `GET /health` reports every provider as enabled and reports the per-key pools |
 | `DANYAPI_ADMIN_TOKEN` | empty | Bearer token required by `POST /v1/tokens`, empty keeps that endpoint disabled |
 | `DANYAPI_DISABLED_PROVIDERS` | empty | Comma-separated provider names (`deepseek`, `qwen`, `gigachat`, `opencode`, `alice`, `duckai`, `mistral`, `aistudio`, `aihorde`) to turn off completely |
 | `MCP_SERVERS` | empty | Comma-separated MCP servers as `name=command` for stdio or `name=url` for streamable HTTP, up to 16. Used for server-side tool execution, see the MCP section |
@@ -243,6 +257,14 @@ python app.py
 ```
 
 Differences from the OpenAI API to keep in mind: `n`, `seed`, `response_format`, penalties, `logprobs` and `top_logprobs` are rejected; file attachments are rejected; tools in the request are ignored, so a tool-enabled client gets prose back; system and developer messages are folded into the head of the first user message; and there is no usage accounting upstream, so token counts are estimated from the text.
+
+## OpenAI-compatible API providers
+
+These are separate direct API integrations: OpenRouter, AgentRouter, Yukino, Gemini, GLM, Groq, Abliteration, Requesty, Mistral API, OrcaRouter, AI/ML API, KodikRouter, Pollinations and DeepSeek API. Configure each with its own comma-separated key list from the credentials table.
+
+The API variants do not replace the existing web and browser integrations. DeepSeek API keys are separate from DeepSeek web tokens in DEEPSEEK_TOKENS, Mistral API keys are separate from Le Chat account logins in MISTRAL_LOGINS, and Gemini API keys are separate from AI Studio browser logins in AISTUDIO_LOGINS.
+
+KodikRouter accepts only free API keys and exposes only models proven to be free. GLM credentials use id.secret; DanyAPI generates a short-lived HS256 JWT from each credential. GLM has no refresh-token exchange endpoint.
 
 ## Server-side tools, MCP
 

@@ -6,11 +6,23 @@ from typing import Any
 from fastapi import FastAPI
 
 from ..config import settings
+from ..openai_compat import OPENAI_COMPATIBLE_PROVIDERS
 from ..store import JsonStore
 
 app = FastAPI(title="DanyAPI")
 
-BYOK_PROVIDERS = ("deepseek", "qwen", "gigachat", "opencode", "alice", "duckai", "mistral", "aistudio", "aihorde")
+BYOK_PROVIDERS = (
+    "deepseek",
+    "qwen",
+    "gigachat",
+    "opencode",
+    "alice",
+    "duckai",
+    "mistral",
+    "aistudio",
+    "aihorde",
+    *OPENAI_COMPATIBLE_PROVIDERS,
+)
 
 KEYLESS_PROVIDERS = ("alice", "duckai")
 
@@ -26,6 +38,7 @@ MODEL_ATTRS = {
     "mistral": "mistral_models",
     "aistudio": "aistudio_models",
     "aihorde": "aihorde_models",
+    **{provider: f"{provider}_models" for provider in OPENAI_COMPATIBLE_PROVIDERS},
 }
 
 POOL_ATTRS_BY_PROVIDER = {
@@ -38,6 +51,7 @@ POOL_ATTRS_BY_PROVIDER = {
     "mistral": "mistral_pool",
     "aistudio": "aistudio_pool",
     "aihorde": "aihorde_pool",
+    **{provider: f"{provider}_pool" for provider in OPENAI_COMPATIBLE_PROVIDERS},
 }
 
 

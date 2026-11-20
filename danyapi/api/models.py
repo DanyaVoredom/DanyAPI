@@ -23,6 +23,7 @@ from ..duckai.client import catalog_models as duckai_catalog_models
 from ..gigachat.client import GigaChatClient
 from ..mistral.client import MistralChatClient
 from ..mistral.client import catalog_models as mistral_catalog_models
+from ..openai_compat import OPENAI_COMPATIBLE_PROVIDERS, OpenAICompatibleClient
 from ..opencode import client as opencode_zen
 from ..qwen.client import QwenClient
 from .state import BYOK_PROVIDERS, MODEL_ATTRS, _byok_mode, app, provider_models, provider_pool
@@ -100,6 +101,8 @@ def _probe_client(provider: str, api_key: str | None) -> Any:
         return opencode_zen.OpenCodeClient(key=api_key or "", timeout=settings.timeout)
     if provider == "aihorde":
         return AIHordeClient(api_key=api_key or AIHORDE_ANON_KEY, timeout=settings.timeout)
+    if provider in OPENAI_COMPATIBLE_PROVIDERS and api_key:
+        return OpenAICompatibleClient(provider, api_key, timeout=settings.timeout)
     return None
 
 
@@ -300,6 +303,36 @@ async def _fetch_aihorde_models(client: AIHordeClient) -> list[dict]:
     return models
 
 
+def _openai_compatible_fetcher(provider: str):
+    async def fetch(client: OpenAICompatibleClient) -> list[dict]:
+        raw = await client.fetch_models()
+        models: list[dict] = []
+        for entry in raw:
+            if not isinstance(entry, dict):
+                continue
+            model_id = entry.get("id")
+            if not isinstance(model_id, str) or not model_id:
+                continue
+            upstream_id = client.upstream_model(model_id)
+            model: dict[str, Any] = {
+                "id": f"{provider}/{upstream_id}",
+                "name": entry.get("name") or upstream_id,
+                "owned_by": provider,
+                "model_type": "chat",
+                "upstream_id": upstream_id,
+            }
+            for field in OPTIONAL_MODEL_FIELDS:
+                if field in entry:
+                    model[field] = entry[field]
+            context_length = entry.get("context_length") or entry.get("context_window")
+            if isinstance(context_length, int) and context_length > 0:
+                model["context_length"] = context_length
+            models.append(model)
+        return models
+
+    return fetch
+
+
 MODEL_FETCHERS: dict[str, Any] = {
     "deepseek": _fetch_deepseek_models,
     "qwen": _fetch_qwen_models,
@@ -310,6 +343,7 @@ MODEL_FETCHERS: dict[str, Any] = {
     "mistral": _fetch_mistral_models,
     "aistudio": _fetch_aistudio_models,
     "aihorde": _fetch_aihorde_models,
+    **{provider: _openai_compatible_fetcher(provider) for provider in OPENAI_COMPATIBLE_PROVIDERS},
 }
 
 
@@ -352,6 +386,8 @@ async def refresh_models(api_key: str | None = None, providers: Sequence[str] | 
         owned = client is not None
         if client is None:
             if seed_only and provider_models(provider):
+                continue
+            if seed_only and provider in OPENAI_COMPATIBLE_PROVIDERS:
                 continue
             try:
                 client = _probe_client(provider, api_key)
@@ -515,22 +551,25 @@ def _is_deepseek_model(lowered: str) -> bool:
 
 def _resolve_provider(model: str) -> str:
     lowered = model.lower()
-    if lowered.startswith(opencode_zen.MODEL_PREFIX):
-        provider: str | None = "opencode"
+    compatible_provider = next((name for name in OPENAI_COMPATIBLE_PROVIDERS if lowered.startswith(f"{name}/")), None)
+    if compatible_provider is not None:
+        provider_name: str | None = compatible_provider
+    elif lowered.startswith(opencode_zen.MODEL_PREFIX):
+        provider_name = "opencode"
     elif lowered.startswith("qwen"):
-        provider = "qwen"
+        provider_name = "qwen"
     elif lowered.startswith("gigachat"):
-        provider = "gigachat"
+        provider_name = "gigachat"
     elif lowered in ALICE_MODEL_IDS:
-        provider = "alice"
+        provider_name = "alice"
     elif lowered.startswith("duckai") or lowered in _known_ids("duckai"):
-        provider = "duckai"
+        provider_name = "duckai"
     elif lowered.startswith(("mistral", "magistral", "codestral", "pixtral")) or lowered in _known_ids("mistral"):
-        provider = "mistral"
+        provider_name = "mistral"
     elif lowered in _known_ids("aihorde"):
-        provider = "aihorde"
+        provider_name = "aihorde"
     elif lowered in _known_ids("aistudio") or lowered.startswith(("gemini", "gemma", "antigravity", "deep-research")):
-        provider = "aistudio"
+        provider_name = "aistudio"
     elif lowered.startswith(
         (
             "cydonia",
@@ -542,14 +581,14 @@ def _resolve_provider(model: str) -> str:
             "horde-uncensored",
         )
     ):
-        provider = "aihorde"
+        provider_name = "aihorde"
     elif _is_deepseek_model(lowered):
-        provider = "deepseek"
+        provider_name = "deepseek"
     else:
-        provider = next((name for name in BYOK_PROVIDERS if lowered in _known_ids(name)), None)
-    if provider is None or not settings.provider_enabled(provider):
+        provider_name = next((name for name in BYOK_PROVIDERS if lowered in _known_ids(name)), None)
+    if provider_name is None or not settings.provider_enabled(provider_name):
         raise HTTPException(404, f"Unknown model: {model}")
-    return provider
+    return provider_name
 
 
 def provider_enabled(provider: str) -> bool:

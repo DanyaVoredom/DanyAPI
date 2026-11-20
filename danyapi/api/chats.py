@@ -12,6 +12,7 @@ from typing import Any, NoReturn
 from fastapi import HTTPException, Request
 from fastapi.responses import StreamingResponse
 
+from .. import openai_compatible_api
 from .. import tools as toolemu
 from ..accounts import AccountPool, AccountPoolBusy
 from ..aihorde import api as aihorde_api
@@ -20,6 +21,7 @@ from ..alice import api as alice_api
 from ..duckai import api as duckai_api
 from ..gigachat import api as gigachat_api
 from ..mistral import api as mistral_api
+from ..openai_compat import OPENAI_COMPATIBLE_PROVIDERS, OpenAICompatibleClient
 from ..opencode import api as opencode_api
 from ..qwen import api as qwen_api
 from .attachments import _collect_attachments, _validate_attachments
@@ -32,7 +34,7 @@ from .models import _is_reasoning_model, _resolve_model, _resolve_provider
 from .schemas import ChatCompletionRequest, ChatMessage, CompletionRequest
 from .shaping import _bounded_choices, _include_usage
 from .sse import _close_generator, _sse, _stream_guard
-from .state import _byok_mode, app
+from .state import _byok_mode, app, provider_pool
 
 log = logging.getLogger("danyapi.api")
 
@@ -46,6 +48,7 @@ CHAT_HANDLERS = {
     "mistral": "_chat_completions_mistral",
     "aistudio": "_chat_completions_aistudio",
     "aihorde": "_chat_completions_aihorde",
+    **dict.fromkeys(OPENAI_COMPATIBLE_PROVIDERS, "_chat_completions_openai_compatible"),
 }
 
 MAX_COMPLETION_PROMPTS = 8
@@ -927,6 +930,34 @@ async def _chat_completions_aihorde(req: ChatCompletionRequest, pool: AccountPoo
         return await aihorde_api.collect_non_stream(**common)
     except AccountPoolBusy:
         raise HTTPException(429, "all accounts are busy, try again later") from None
+
+
+async def _chat_completions_openai_compatible(req: ChatCompletionRequest, pool: AccountPool | None = None) -> Any:
+    provider = _resolve_provider(req.model)
+    pool = pool or provider_pool(provider)
+    if pool is None:
+        env_name = OPENAI_COMPATIBLE_PROVIDERS[provider].env_name
+        raise HTTPException(503, f"{provider} provider is not configured (set {env_name} to enable)")
+    account, session_id = await _acquire_session_account(pool, req)
+    client = account.client
+    if not isinstance(client, OpenAICompatibleClient):
+        raise HTTPException(500, f"{provider} provider client is invalid")
+    payload = openai_compatible_api.prepare_payload(req, provider, client)
+    common = {
+        "account": account,
+        "provider": provider,
+        "public_model": req.model,
+        "payload": payload,
+        "user": req.user,
+        "session_id": session_id,
+    }
+    if req.stream:
+        return StreamingResponse(
+            _stream_guard(openai_compatible_api.stream_openai(include_usage=_include_usage(req), **common), req.model),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+    return await openai_compatible_api.collect_non_stream(**common)
 
 
 def _top_k_of(req: ChatCompletionRequest) -> int | None:

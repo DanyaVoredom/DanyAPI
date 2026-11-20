@@ -40,6 +40,9 @@ def test_resolve_provider_routes_every_provider():
     assert _resolve_provider("yagpt") == "alice"
     assert _resolve_provider("space-bunny-free") == "opencode"
     assert _resolve_provider("opencode/space-bunny-free") == "opencode"
+    assert _resolve_provider("openrouter/openai/gpt-4o") == "openrouter"
+    assert _resolve_provider("deepseek_api/deepseek-chat") == "deepseek_api"
+    assert _resolve_provider("mistral_api/mistral-large-latest") == "mistral_api"
 
 
 def test_resolve_provider_rejects_unknown():
@@ -199,8 +202,9 @@ def test_anthropic_messages_accepts_gigachat_model():
 
 def test_handler_registry_covers_all_providers():
     from danyapi.api.chats import CHAT_HANDLERS
+    from danyapi.api.state import BYOK_PROVIDERS
 
-    assert set(CHAT_HANDLERS) == {"deepseek", "qwen", "gigachat", "opencode", "alice", "duckai", "mistral", "aistudio", "aihorde"}
+    assert set(CHAT_HANDLERS) == set(BYOK_PROVIDERS)
 
 
 def test_provider_apis_are_importable():

@@ -55,6 +55,33 @@ GROUPS = [
         ],
     ),
     (
+        "OpenAI-compatible API providers",
+        [
+            ("OPENROUTER_API_KEYS", "Comma-separated OpenRouter API keys", "tokens"),
+            ("AGENTROUTER_API_KEYS", "Comma-separated AgentRouter API keys", "tokens"),
+            ("YUKINO_API_KEYS", "Comma-separated Yukino API keys", "tokens"),
+            (
+                "GEMINI_API_KEYS",
+                "Comma-separated Gemini API keys (separate from AI Studio browser logins)",
+                "tokens",
+            ),
+            ("GLM_API_KEYS", "Comma-separated GLM id.secret API keys", "tokens"),
+            ("GROQ_API_KEYS", "Comma-separated Groq API keys", "tokens"),
+            ("ABLITERATION_API_KEYS", "Comma-separated Abliteration API keys", "tokens"),
+            ("REQUESTY_API_KEYS", "Comma-separated Requesty API keys", "tokens"),
+            (
+                "MISTRAL_API_KEYS",
+                "Comma-separated Mistral API keys (separate from Le Chat logins)",
+                "tokens",
+            ),
+            ("ORCAROUTER_API_KEYS", "Comma-separated OrcaRouter API keys", "tokens"),
+            ("AIMLAPI_API_KEYS", "Comma-separated AI/ML API keys", "tokens"),
+            ("KODIKROUTER_FREE_API_KEYS", "Comma-separated KodikRouter free API keys", "tokens"),
+            ("POLLINATIONS_API_KEYS", "Comma-separated Pollinations API keys", "tokens"),
+            ("DEEPSEEK_API_KEYS", "Comma-separated DeepSeek API keys (separate from web tokens)", "tokens"),
+        ],
+    ),
+    (
         "Unofficial providers",
         [
             ("ALICE_ACCOUNTS", "Concurrent Alice connections to keep open", "int"),
@@ -843,10 +870,16 @@ def main():
     has_qwen = any(v for v in qwen.values() if v)
     has_gigachat = any(v for v in gigachat.values() if v)
     has_opencode = any(v for v in opencode.values() if v)
-    if not (has_ds or has_qwen or has_gigachat or has_opencode):
+    has_api_providers = any(
+        values.get(key)
+        for title, fields in GROUPS
+        if title == "OpenAI-compatible API providers"
+        for key, _, _ in fields
+    )
+    if not (has_ds or has_qwen or has_gigachat or has_opencode or has_api_providers):
         print("Warning: no provider credentials configured.")
         print(
-            "The server will start with the keyless providers (Alice, Duck.ai) only. Add DEEPSEEK_TOKENS, QWEN_TOKENS, GIGACHAT_KEYS or OPENCODE_KEYS for more."
+            "The server will start with the keyless providers (Alice, Duck.ai) only. Add provider credentials or an OpenAI-compatible API key list for more."
         )
 
     if ask("Create a DanyAPI launcher shortcut on the desktop?", True):
