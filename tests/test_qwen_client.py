@@ -154,7 +154,7 @@ async def test_headers_and_cookie_with_token():
 async def test_no_token():
     client = QwenClient()
     assert "Authorization" not in client.http.headers
-    assert not hasattr(client, "token")
+    assert client.token is None
     await client.aclose()
 
 

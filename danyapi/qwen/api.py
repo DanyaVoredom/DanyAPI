@@ -492,6 +492,7 @@ def _finalize_response(req: _CollectRequest, rec: QwenStreamReconstructor) -> No
 async def _collect_response(req: _CollectRequest, lock, lock_timeout) -> QwenStreamReconstructor:
     stop_response_id: str | None = None
     stale_rebuilt = False
+    auth_refreshed = False
     attempt = 0
     rec: QwenStreamReconstructor | None = None
     try:
@@ -514,9 +515,21 @@ async def _collect_response(req: _CollectRequest, lock, lock_timeout) -> QwenStr
                     _drop_session(req.pool, req.account, req.session_key)
                     raise HTTPException(400, CONTEXT_LIMIT_MESSAGE) from None
                 except HTTPException as exc:
-                    if exc.status_code in AUTH_HTTP_STATUSES:
+                    refreshed = False
+                    if exc.status_code in AUTH_HTTP_STATUSES and not auth_refreshed:
+                        auth_refreshed = True
+                        try:
+                            refreshed = await req.account.client.refresh_auth()
+                        except Exception as refresh_exc:
+                            log.warning("qwen auth refresh failed for %s: %s", getattr(req.account, "label", "qwen"), refresh_exc)
+                            refreshed = False
+                        if refreshed:
+                            log.info("qwen auth refreshed for %s, retrying request", getattr(req.account, "label", "qwen"))
+                    if exc.status_code in AUTH_HTTP_STATUSES and not refreshed:
                         req.account.mark_broken()
-                    if exc.status_code in STALE_SESSION_STATUSES and req.had_cached_session and not stale_rebuilt and req.messages is not None:
+                    if refreshed:
+                        pass
+                    elif exc.status_code in STALE_SESSION_STATUSES and req.had_cached_session and not stale_rebuilt and req.messages is not None:
                         stale_rebuilt = True
                         _drop_session(req.pool, req.account, req.session_key)
                         try:
@@ -860,6 +873,7 @@ async def stream_openai(
 
     stop_response_id: str | None = None
     stale_rebuilt = False
+    auth_refreshed = False
     attempt = 0
     rec: QwenStreamReconstructor
     while True:
@@ -886,7 +900,18 @@ async def stream_openai(
                     yield line
                 return
             except HTTPException as exc:
-                if exc.status_code in AUTH_HTTP_STATUSES:
+                refreshed = False
+                if exc.status_code in AUTH_HTTP_STATUSES and not auth_refreshed:
+                    auth_refreshed = True
+                    try:
+                        refreshed = await account.client.refresh_auth()
+                    except Exception as refresh_exc:
+                        log.warning("qwen auth refresh failed for %s: %s", getattr(account, "label", "qwen"), refresh_exc)
+                        refreshed = False
+                    if refreshed:
+                        log.info("qwen auth refreshed for %s, retrying request", getattr(account, "label", "qwen"))
+                        continue
+                if exc.status_code in AUTH_HTTP_STATUSES and not refreshed:
                     account.mark_broken()
                 if exc.status_code in STALE_SESSION_STATUSES and req.had_cached_session and not stale_rebuilt and messages is not None:
                     stale_rebuilt = True

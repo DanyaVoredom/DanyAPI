@@ -109,6 +109,8 @@ class QwenClient:
             "User-Agent": USER_AGENT,
             **COMMON_HEADERS,
         }
+        self._token: str | None = token or None
+        self._token_lock = threading.Lock()
         if token:
             headers["Authorization"] = f"Bearer {token}"
         self._timeout = float(timeout)
@@ -125,6 +127,43 @@ class QwenClient:
 
     async def aclose(self) -> None:
         await self.http.aclose()
+
+    @property
+    def token(self) -> str | None:
+        return self._token
+
+    def _apply_token(self, token: str) -> None:
+        token = token.strip()
+        if not token:
+            return
+        with self._token_lock:
+            if token == self._token:
+                return
+            self._token = token
+        self.http.headers["Authorization"] = f"Bearer {token}"
+        self.http.cookies.set("token", token, domain="chat.qwen.ai", path="/")
+        log.info("qwen token refreshed")
+
+    def _capture_token(self, resp: Any) -> None:
+        cookies = getattr(resp, "cookies", None)
+        token = None
+        if cookies is not None:
+            try:
+                token = cookies.get("token")
+            except Exception:
+                token = None
+        if isinstance(token, str) and token.strip() and token.strip() != (self._token or ""):
+            self._apply_token(token)
+            return
+        headers = getattr(resp, "headers", None)
+        if headers is None:
+            return
+        try:
+            header = headers.get("x-auth-token") or headers.get("x-token")
+        except Exception:
+            return
+        if isinstance(header, str) and header.strip() and header.strip() != (self._token or ""):
+            self._apply_token(header)
 
     @staticmethod
     def _request_headers(headers: dict | None = None) -> dict:
@@ -152,6 +191,7 @@ class QwenClient:
         return data if isinstance(data, dict) else {}
 
     def _parse_json(self, resp: httpx.Response, path: str) -> dict:
+        self._capture_token(resp)
         content_type = resp.headers.get("content-type", "")
         if "json" not in content_type:
             log.warning(
@@ -175,22 +215,29 @@ class QwenClient:
         resp = await self.http.get(path, params=params, headers=self._request_headers(headers))
         return self._parse_json(resp, path)
 
-    async def check_auth(self) -> bool:
+    async def refresh_auth(self) -> bool:
         try:
             resp = await self.http.get("/api/v1/auths/", headers=self._request_headers())
-            if resp.status_code != 200:
-                return False
-            payload = resp.json()
-            if not isinstance(payload, dict):
-                return False
-            if payload.get("success") is True:
-                return True
-            nested = payload.get("data")
-            if isinstance(nested, dict) and nested.get("id"):
-                return True
-            return bool(payload.get("id"))
         except (httpx.HTTPError, ValueError):
             return False
+        self._capture_token(resp)
+        if resp.status_code != 200:
+            return False
+        try:
+            payload = resp.json()
+        except ValueError:
+            return False
+        if not isinstance(payload, dict):
+            return False
+        if payload.get("success") is True:
+            return True
+        nested = payload.get("data")
+        if isinstance(nested, dict) and nested.get("id"):
+            return True
+        return bool(payload.get("id"))
+
+    async def check_auth(self) -> bool:
+        return await self.refresh_auth()
 
     async def fetch_models(self) -> list[dict]:
         biz = await self._get("/api/v2/models/")
@@ -281,7 +328,9 @@ class QwenClient:
             headers=self._request_headers(headers),
             timeout=self._stream_timeout,
         )
-        return await self.http.send(req, stream=True)
+        resp = await self.http.send(req, stream=True)
+        self._capture_token(resp)
+        return resp
 
     async def stop_stream(self, chat_session_id: str, response_id: str | None) -> None:
         await self._post(
