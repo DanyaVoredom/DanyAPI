@@ -2,10 +2,10 @@
 
 OpenAI compatible HTTP API built on Python + FastAPI. Instead of the paid APIs it talks to the internal APIs of the free web clients, and to the free tier of GigaChat.
 
-[![Codeberg](https://img.shields.io/badge/Codeberg-DanyAPI-blue?logo=codeberg)](https://codeberg.org/DanyaVoredom/DanyAPI)
+[![GitHub](https://img.shields.io/badge/GitHub-DanyAPI-blue?logo=github)](https://github.com/DanyaVoredom/DanyAPI)
 [![Python](https://img.shields.io/badge/Python-blue)](https://www.python.org/)
-[![Docker](https://img.shields.io/badge/Docker-Dockerfile-blue)](https://codeberg.org/DanyaVoredom/DanyAPI/src/branch/prod/Dockerfile)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://codeberg.org/DanyaVoredom/DanyAPI/src/branch/prod/LICENSE)
+[![Docker](https://img.shields.io/badge/Docker-Dockerfile-blue)](https://github.com/DanyaVoredom/DanyAPI/blob/prod/Dockerfile)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/DanyaVoredom/DanyAPI/blob/prod/LICENSE)
 
 ## Endpoints
 
@@ -28,19 +28,19 @@ Requires Python 3.10+.
 Windows (PowerShell):
 
 ```powershell
-irm https://codeberg.org/DanyaVoredom/DanyAPI/raw/branch/prod/docs/install.ps1 | iex
+irm https://raw.githubusercontent.com/DanyaVoredom/DanyAPI/prod/docs/install.ps1 | iex
 ```
 
 Linux/macOS:
 
 ```bash
-curl -fsSL https://codeberg.org/DanyaVoredom/DanyAPI/raw/branch/prod/docs/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/DanyaVoredom/DanyAPI/prod/docs/install.sh | bash
 ```
 
 Docker:
 
 ```bash
-git clone https://codeberg.org/DanyaVoredom/DanyAPI
+git clone https://github.com/DanyaVoredom/DanyAPI
 cd DanyAPI
 docker build -t danyapi:latest .
 docker run -d -p 8000:8000 \
@@ -347,4 +347,4 @@ Use `--port` to move it off the default port and `--no-browser` to skip opening 
 
 ## Contacts
 
-[Creator](https://t.me/DanyaVoredom) · [Telegram channel](https://t.me/DanyAPIFree) · [Website](https://danyavoredom.codeberg.page/DanyAPI/)
+[Creator](https://t.me/DanyaVoredom) · [Telegram channel](https://t.me/DanyAPIFree) · [Website](https://danyavoredom.github.io/DanyAPI/)

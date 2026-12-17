@@ -59,9 +59,9 @@ TEXTS: dict[str, str] = {
     "step3_heading": "Tokens successfully extracted!",
     "step3_text": "Redirecting to your tokens...",
     "footer_docs": "Docs",
-    "footer_github": "Codeberg",
-    "footer_docs_url": "https://danyavoredom.codeberg.page/DanyAPI/",
-    "footer_github_url": "https://codeberg.org/DanyaVoredom/DanyAPI",
+    "footer_github": "GitHub",
+    "footer_docs_url": "https://danyavoredom.github.io/DanyAPI/",
+    "footer_github_url": "https://github.com/DanyaVoredom/DanyAPI",
     "js_title_wizard": "DanyAPI token utilities",
     "js_title_step1": "Step 1 of 2 - DeepSeek",
     "js_title_step2": "Step 2 of 2 - Qwen",
@@ -85,7 +85,7 @@ TEXTS: dict[str, str] = {
     "results_no_token": "No token received - complete the setup page first.",
     "results_footer_again": "Run utility again",
     "results_footer_docs": "Docs",
-    "results_footer_github": "Codeberg",
+    "results_footer_github": "GitHub",
 }
 
 STATE: dict[str, Any] = {

@@ -1,6 +1,6 @@
 #!/usr/bin/env sh
 set -e
-REPO_URL="https://codeberg.org/DanyaVoredom/DanyAPI"
+REPO_URL="https://github.com/DanyaVoredom/DanyAPI"
 BRANCH="prod"
 TARGET="${DANYAPI_DIR:-$HOME/DanyAPI}"
 ZIP_URL="$REPO_URL/archive/refs/heads/$BRANCH.zip"
