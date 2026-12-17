@@ -125,7 +125,7 @@ def test_encode_name_uses_idna_for_unicode_labels():
 
 
 def test_encode_name_rejects_oversized_label():
-    with pytest.raises(UnicodeEncodeError, match="label too long"):
+    with pytest.raises(DohError, match="invalid dns label"):
         _encode_name("a" * 64 + ".com")
     assert _encode_name("a" * 63 + ".com") == b"\x3f" + b"a" * 63 + b"\x03com\x00"
 

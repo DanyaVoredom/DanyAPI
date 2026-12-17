@@ -183,13 +183,7 @@ async def test_stream_normalizes_model_preserves_usage_and_records_usage(monkeyp
             "usage": {"prompt_tokens": 2, "completion_tokens": 1, "total_tokens": 3},
         },
     ]
-    body = (
-        b"event: message\r\ndata: "
-        + json.dumps(events[0]).encode()
-        + b"\r\n\r\ndata: "
-        + json.dumps(events[1]).encode()
-        + b"\r\n\r\ndata: [DONE]\r\n\r\n"
-    )
+    body = b"event: message\r\ndata: " + json.dumps(events[0]).encode() + b"\r\n\r\ndata: " + json.dumps(events[1]).encode() + b"\r\n\r\ndata: [DONE]\r\n\r\n"
 
     def respond(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, content=body, headers={"content-type": "text/event-stream"})
@@ -202,15 +196,18 @@ async def test_stream_normalizes_model_preserves_usage_and_records_usage(monkeyp
     )
 
     try:
-        lines = [line async for line in stream_openai(
-            account,
-            "openai",
-            "public-model",
-            {"model": "upstream-model"},
-            include_usage=True,
-            user="user-1",
-            session_id="session-1",
-        )]
+        lines = [
+            line
+            async for line in stream_openai(
+                account,
+                "openai",
+                "public-model",
+                {"model": "upstream-model"},
+                include_usage=True,
+                user="user-1",
+                session_id="session-1",
+            )
+        ]
     finally:
         await client.http.aclose()
 

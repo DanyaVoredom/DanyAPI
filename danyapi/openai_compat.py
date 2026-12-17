@@ -29,9 +29,7 @@ _PRICE_PAIRS = (
     ("prompt_cost", "completion_cost"),
 )
 _PRICE_WORDS = frozenset({"audio", "cache", "completion", "image", "input", "output", "prompt", "request", "web_search"})
-_NON_CHAT_TYPE_WORDS = frozenset(
-    {"audio", "embedding", "image", "moderation", "rerank", "speech", "transcription", "video", "vision"}
-)
+_NON_CHAT_TYPE_WORDS = frozenset({"audio", "embedding", "image", "moderation", "rerank", "speech", "transcription", "video", "vision"})
 _ENDPOINT_METADATA_FIELDS = ("supported_endpoints", "supportedEndpoints", "endpoints", "endpoint")
 
 
@@ -217,10 +215,7 @@ def _supports_chat_completions(entry: dict[str, Any]) -> bool:
         if field not in entry:
             continue
         endpoints = _endpoint_values(entry[field])
-        return any(
-            endpoint.rstrip("/").endswith(("chat/completions", "chat.completions", "chat-completions", "chat_completions"))
-            for endpoint in endpoints
-        )
+        return any(endpoint.rstrip("/").endswith(("chat/completions", "chat.completions", "chat-completions", "chat_completions")) for endpoint in endpoints)
     return True
 
 

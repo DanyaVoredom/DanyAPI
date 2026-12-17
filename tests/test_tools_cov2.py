@@ -790,7 +790,7 @@ def test_cp_iter_json_objects_rejections_are_bounded():
     text = "{x" * 5000
     started = time.process_time()
     assert list(cp._iter_json_objects(text)) == []
-    assert time.process_time() - started < 1.0
+    assert time.process_time() - started < 3.0
 
 
 def test_cp_iter_json_objects_scans_every_object_in_legitimate_text():

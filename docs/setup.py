@@ -870,17 +870,10 @@ def main():
     has_qwen = any(v for v in qwen.values() if v)
     has_gigachat = any(v for v in gigachat.values() if v)
     has_opencode = any(v for v in opencode.values() if v)
-    has_api_providers = any(
-        values.get(key)
-        for title, fields in GROUPS
-        if title == "OpenAI-compatible API providers"
-        for key, _, _ in fields
-    )
+    has_api_providers = any(values.get(key) for title, fields in GROUPS if title == "OpenAI-compatible API providers" for key, _, _ in fields)
     if not (has_ds or has_qwen or has_gigachat or has_opencode or has_api_providers):
         print("Warning: no provider credentials configured.")
-        print(
-            "The server will start with the keyless providers (Alice, Duck.ai) only. Add provider credentials or an OpenAI-compatible API key list for more."
-        )
+        print("The server will start with the keyless providers (Alice, Duck.ai) only. Add provider credentials or an OpenAI-compatible API key list for more.")
 
     if ask("Create a DanyAPI launcher shortcut on the desktop?", True):
         try:

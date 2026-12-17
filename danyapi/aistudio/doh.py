@@ -43,7 +43,10 @@ def _encode_name(name: str) -> bytes:
     parts = [part for part in name.split(".") if part]
     encoded = bytearray()
     for part in parts:
-        raw = part.encode("idna")
+        try:
+            raw = part.encode("idna")
+        except UnicodeError:
+            raise DohError(f"invalid dns label in {name!r}") from None
         if not raw or len(raw) > 63:
             raise DohError(f"invalid dns label in {name!r}")
         encoded.append(len(raw))

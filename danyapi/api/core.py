@@ -254,8 +254,7 @@ async def lifespan(app: FastAPI):
             mistral_checks = [client.check_auth() for client in mistral_clients]
             aihorde_checks = [client.check_auth() for client in aihorde_clients]
             openai_compatible_checks: dict[str, list[Any]] = {
-                provider: [client.check_auth() for client in clients]
-                for provider, clients in openai_compatible_clients.items()
+                provider: [client.check_auth() for client in clients] for provider, clients in openai_compatible_clients.items()
             }
             ds_checks_typed: list[Any] = list(ds_checks)
             qw_checks_typed: list[Any] = list(qw_checks)
@@ -1127,7 +1126,7 @@ QWEN_ONLY_PATH_PREFIXES = ("/v1/images/", "/v1/videos/")
 
 DASHBOARD_CSP = (
     "default-src 'none'; "
-    "script-src 'sha256-d8ggHoWeua2hEogyP0CdZgVMegYIUyw2VeWF2DpyS5k='; "
+    "script-src 'sha256-drZouvZE6pY04LT4vwYxWfEnRviRhxI1MX8ce5MsoW4='; "
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
     "font-src 'self' https://fonts.gstatic.com data:; "
     "img-src 'self' data:; "

@@ -410,17 +410,8 @@ def test_health_detail_reports_byok_mode():
     for provider in openai_mod.BYOK_PROVIDERS:
         assert detail[provider] is True
         assert detail[f"{provider}_stats"]["pools"] == 0
-    assert detail["byok_api_key_required"] == {
-        "deepseek": True,
-        "qwen": True,
-        "gigachat": True,
-        "opencode": False,
-        "alice": False,
-        "duckai": False,
-        "mistral": True,
-        "aistudio": True,
-        "aihorde": False,
-    }
+    expected_required = {provider: provider not in {"opencode", "alice", "duckai", "aihorde"} for provider in openai_mod.BYOK_PROVIDERS}
+    assert detail["byok_api_key_required"] == expected_required
 
 
 def test_health_hides_byok_details_from_an_anonymous_caller():

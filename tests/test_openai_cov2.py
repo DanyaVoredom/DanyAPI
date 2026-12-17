@@ -359,32 +359,10 @@ def test_health_is_admin_gated():
     with_token = client.get("/health", headers={"x-api-key": settings.admin_token})
     assert with_token.json()["status"] == "ok"
     assert with_token.json()["usage"] is None
-    assert set(with_token.json()) == {
-        "status",
-        "usage",
-        "deepseek",
-        "qwen",
-        "gigachat",
-        "opencode",
-        "alice",
-        "duckai",
-        "mistral",
-        "aistudio",
-        "aihorde",
-        "deepseek_stats",
-        "qwen_stats",
-        "gigachat_stats",
-        "opencode_stats",
-        "alice_stats",
-        "duckai_stats",
-        "mistral_stats",
-        "aistudio_stats",
-        "aihorde_stats",
-        "version",
-        "uptime_seconds",
-        "pid",
-        "capture",
-    }
+    expected_keys = {"status", "usage", "version", "uptime_seconds", "pid", "capture"}
+    expected_keys.update(state_mod.BYOK_PROVIDERS)
+    expected_keys.update(f"{provider}_stats" for provider in state_mod.BYOK_PROVIDERS)
+    assert set(with_token.json()) == expected_keys
     assert with_token.json()["deepseek"] is False
     assert with_token.json()["deepseek_stats"] is None
     client.close()
@@ -398,18 +376,9 @@ def test_health_reports_the_byok_detail_to_an_admin():
     client = TestClient(app)
     detail = client.get("/health", headers={"x-api-key": settings.admin_token}).json()
     assert detail["byok"] is True
-    assert detail["byok_pools"] == {"deepseek": 2, "qwen": 0, "gigachat": 0, "opencode": 0, "alice": 0, "duckai": 0, "mistral": 0, "aistudio": 0, "aihorde": 0}
-    assert detail["byok_api_key_required"] == {
-        "deepseek": True,
-        "qwen": True,
-        "gigachat": True,
-        "opencode": False,
-        "alice": False,
-        "duckai": False,
-        "mistral": True,
-        "aistudio": True,
-        "aihorde": False,
-    }
+    assert detail["byok_pools"] == {provider: (2 if provider == "deepseek" else 0) for provider in state_mod.BYOK_PROVIDERS}
+    expected_required = {provider: provider not in {"opencode", "alice", "duckai", "aihorde"} for provider in state_mod.BYOK_PROVIDERS}
+    assert detail["byok_api_key_required"] == expected_required
     assert detail["deepseek"] is True
     assert detail["alice_stats"] == {"pools": 1, "accounts": 0, "healthy": 1, "broken": 0, "models": 0}
     assert detail["duckai_stats"]["pools"] == 0
