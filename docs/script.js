@@ -83,7 +83,7 @@
             hero_h1_b: "Ноль затрат.",
             hero_sub: "DanyAPI - бесплатный OpenAI-совместимый API, который запускает веб-клиенты DeepSeek и Qwen, официальный API GigaChat, шлюз OpenCode Zen и неофициальные Alice и Duck.ai на сервере из ваших токенов. Без платных ключей и лимитов.",
             hero_cta_start: "Быстрый старт",
-            hero_cta_gh: "на Codeberg",
+            hero_cta_gh: "на GitHub",
             features_eyebrow: "Возможности",
             features_title: "Всё, что есть у платных API.",
             features_title_hi: "Без их счетов.",
@@ -155,7 +155,7 @@
             cta_title: "Бесплатные модели.",
             cta_title_hi: "Ваш API.",
             cta_sub: "Установите прямо сейчас, поставьте звезду и подпишитесь на канал.",
-            cta_gh: "Codeberg",
+            cta_gh: "GitHub",
             cta_tg: "Телеграм-канал",
             footer_creator: "Создатель",
             footer_channel: "Телеграм-канал",
@@ -173,7 +173,7 @@
             hero_h1_b: "Zero cost.",
             hero_sub: "A free, OpenAI-compatible API that runs the DeepSeek and Qwen web clients, the official GigaChat API, the OpenCode Zen gateway and the unofficial Alice and Duck.ai endpoints server-side from your own provider tokens. No paid keys, no quotas.",
             hero_cta_start: "Get started",
-            hero_cta_gh: "Star on Codeberg",
+            hero_cta_gh: "Star on GitHub",
             features_eyebrow: "Features",
             features_title: "Everything the paid APIs have.",
             features_title_hi: "None of the bills.",
@@ -245,7 +245,7 @@
             cta_title: "Free models.",
             cta_title_hi: "Your API.",
             cta_sub: "Install it now, or drop a star and follow the channel.",
-            cta_gh: "Codeberg",
+            cta_gh: "GitHub",
             cta_tg: "Telegram channel",
             footer_creator: "Creator",
             footer_channel: "Telegram channel",
@@ -379,14 +379,14 @@
         return n.toString();
     }
 
-    function fetchCodebergStars() {
+    function fetchGitHubStars() {
         var starsEl = document.getElementById("gh-stars");
         if (!starsEl) return;
-        fetch("https://codeberg.org/api/v1/repos/DanyaVoredom/DanyAPI")
+        fetch("https://api.github.com/repos/DanyaVoredom/DanyAPI")
             .then(function (r) { return r.json(); })
             .then(function (data) {
-                if (data && data.stars_count != null) {
-                    starsEl.textContent = "★ " + formatStarCount(data.stars_count) + " ";
+                if (data && data.stargazers_count != null) {
+                    starsEl.textContent = "★ " + formatStarCount(data.stargazers_count) + " ";
                     starsEl.style.opacity = "1";
                 }
             })
@@ -458,7 +458,7 @@
 
     var currentLang = detectLang();
     applyLang(currentLang);
-    fetchCodebergStars();
+    fetchGitHubStars();
     fetchLiveModels();
 
     document.querySelectorAll(".lang-btn").forEach(function (btn) {

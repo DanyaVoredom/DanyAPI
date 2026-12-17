@@ -1,6 +1,6 @@
 $ErrorActionPreference = "Stop"
 
-$RepoUrl = "https://codeberg.org/DanyaVoredom/DanyAPI"
+$RepoUrl = "https://github.com/DanyaVoredom/DanyAPI"
 $Branch = "prod"
 $ZipUrl = "$RepoUrl/archive/refs/heads/$Branch.zip"
 $Target = $env:DANYAPI_DIR

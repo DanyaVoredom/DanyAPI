@@ -14,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 REPO = "DanyaVoredom/DanyAPI"
-API = f"https://codeberg.org/api/v1/repos/{REPO}/releases/latest"
+API = f"https://api.github.com/repos/{REPO}/releases/latest"
 TAG_FILE = ROOT / ".installed-release"
 TAG_CACHE = ROOT / ".latest-release-cache"
 TAG_CACHE_TTL = 10 * 60
@@ -198,7 +198,7 @@ def zip_update(tag):
         print(f"DanyAPI: refusing to download an unexpected tag name {tag!r}")
         return False
     parent = ROOT.parent
-    url = f"https://codeberg.org/{REPO}/archive/refs/tags/{tag}.zip"
+    url = f"https://github.com/{REPO}/archive/refs/tags/{tag}.zip"
     print(f"DanyAPI: downloading {url}")
     print("DanyAPI: no published checksum for this archive, the tag commit is verified against origin when the install is a git checkout.")
     try:
