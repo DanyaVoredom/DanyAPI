@@ -351,23 +351,23 @@ def test_collect_excludes_credential_files(tmp_path):
     assert found == ["app.py"]
 
 
-def test_docs_i18n_tables_are_complete_and_symmetric():
+def test_docs_translates_all_visible_labels():
     script = (DOCS / "script.js").read_text(encoding="utf-8")
     page = (DOCS / "index.html").read_text(encoding="utf-8")
-    blocks = re.findall(r"\n        (?:ru|en): \{(.*?)\n        \}", script, re.DOTALL)
-    assert len(blocks) == 2
-    keys = [{m.group(1) for m in re.finditer(r"^\s{12}([a-z0-9_]+): ", block, re.MULTILINE)} for block in blocks]
-    assert keys[0] == keys[1]
+    russian = script.split("const ru = {", 1)[1].split("};", 1)[0]
+    keys = set(re.findall(r"^\s+([a-z0-9_]+):", russian, re.MULTILINE))
     used = set(re.findall(r'data-i18n(?:-aria)?="([a-z0-9_]+)"', page))
-    assert used <= keys[0]
-    for key in ("models_duck_keyless", "models_al_keyless", "models_gc_pro", "models_oc_note_list", "models_qw_3", "cta_title_hi"):
-        assert key in keys[0]
-    assert "data-i18n-src" in script
-    assert "t.models_duck_keyless" not in script
+    status_text = script.split("en: {", 1)[1].split("},", 1)[0]
+    dynamic = set(re.findall(r"^\s+([a-z0-9_]+):", status_text, re.MULTILINE))
+    assert used
+    assert used == keys - dynamic
+    assert dynamic <= keys
 
 
-def test_docs_nested_titles_keep_their_span():
+def test_docs_navigation_points_to_existing_sections():
     page = (DOCS / "index.html").read_text(encoding="utf-8")
-    for key in ("features_title_hi", "models_title_hi", "qs_title_hi", "faq_title_hi", "cta_title_hi"):
-        assert f'data-i18n="{key}"' in page
-    assert '<h2 data-i18n="cta_title">Free models.<br /><span class="grad-text" data-i18n="cta_title_hi">Your API.</span></h2>' in page
+    ids = re.findall(r' id="([^"]+)"', page)
+    anchors = re.findall(r' href="#([^"]+)"', page)
+    assert {"quickstart", "configure", "request", "models", "api", "faq"} <= set(anchors)
+    assert set(anchors) <= set(ids)
+    assert len(ids) == len(set(ids))

@@ -262,12 +262,12 @@ def check_env_keys_documented() -> list[str]:
             continue
         problems.append(f".env.example: {key} is listed but danyapi/config.py never reads it")
     try:
-        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        reference = (ROOT / "docs" / "configuration.md").read_text(encoding="utf-8")
     except OSError as exc:
-        return [*problems, f"README.md: cannot read ({exc})"]
+        return [*problems, f"docs/configuration.md: cannot read ({exc})"]
     for key in example:
-        if key not in readme:
-            problems.append(f"README.md: {key} from .env.example is not documented")
+        if f"`{key}`" not in reference:
+            problems.append(f"docs/configuration.md: {key} from .env.example is not documented")
     return problems
 
 
